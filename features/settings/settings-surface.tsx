@@ -27,6 +27,10 @@ import { DisplaySettings } from "@/features/displays/display-pane"
 import { RestoreDefaultsPanel } from "@/features/settings/restore-defaults"
 import { SongTranslationPanel } from "@/features/settings/song-translation-panel"
 import {
+  useVerseFinderSupported,
+  VerseFinderPanel,
+} from "@/features/settings/verse-finder-panel"
+import {
   useBypassDisplayCheck,
   useSetBypassDisplayCheck,
 } from "@/features/displays/api"
@@ -46,8 +50,10 @@ import { cn } from "@/lib/utils"
 // SettingsSurface renders all settings as ONE scrollable column in the
 // Show pane — no sidebar, no sub-navigation, no separate page. The
 // schedule, displays preview, and library stay visible around it.
-// Order: General, Output, Displays, Bibles, Song translation.
+// Order: General, Output, Displays, Bibles, Song translation, AI Verse Finder.
 export function SettingsSurface({ onClose }: { onClose: () => void }) {
+  // Windows only for now: the Mac and Linux builds never show the section
+  const verseFinder = useVerseFinderSupported()
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-2xl space-y-10 px-8 py-6">
@@ -90,6 +96,15 @@ export function SettingsSurface({ onClose }: { onClose: () => void }) {
           />
           <SongTranslationPanel />
         </section>
+        {verseFinder && (
+          <section className="space-y-4">
+            <SectionHeader
+              title="AI Verse Finder"
+              description="Local AI that listens to the sermon and suggests Bible verses for you to approve. Runs on this computer only; nothing is sent online."
+            />
+            <VerseFinderPanel />
+          </section>
+        )}
         <section className="space-y-4">
           <SectionHeader
             title="Library defaults"

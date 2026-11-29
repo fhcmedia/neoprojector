@@ -32,9 +32,8 @@ export function SubmitSnapshot(snapshot: string): $CancellablePromise<void> {
 }
 
 /**
- * Supported: instant updates need an installed release build on
- * Windows or Linux (dev builds don't update; the macOS bundle updates
- * at launch only).
+ * Supported: instant updates need an installed release build (dev
+ * builds don't update).
  */
 export function Supported(): $CancellablePromise<boolean> {
     return $Call.ByID(719170251);

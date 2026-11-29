@@ -27,6 +27,7 @@ import (
 	"neoprojector/services/songs"
 	"neoprojector/services/stage"
 	"neoprojector/services/templates"
+	"neoprojector/services/verseai"
 
 	"github.com/adrg/xdg"
 	charmlog "github.com/charmbracelet/log"
@@ -214,6 +215,8 @@ func main() {
 			application.NewService(overlays.New(db)),
 			application.NewService(presentations.New(db)),
 			application.NewService(backgrounds.New(db)),
+			// AI Verse Finder (Windows only): hardware check, model picks, downloads on click
+			application.NewService(verseai.New()),
 		},
 		Assets: application.AssetOptions{
 			Handler: spaFallback(application.AssetFileServerFS(assets)),

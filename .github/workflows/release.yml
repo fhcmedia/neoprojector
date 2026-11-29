@@ -18,7 +18,21 @@ name: Release
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v*", "win-*"]
+  # A "win-*" tag (e.g. win-verse-finder-1, pushed on any branch) is the
+  # same as a Windows-only manual run: versioned like a main push.
+  # Run by hand (Actions > Release > Run workflow) to release from any
+  # branch. "windows" builds and publishes the Windows .exe only: Mac and
+  # Linux installs find no asset for themselves in that release, log
+  # "update check failed" and stay on their version. Never run it during
+  # a church service: running Windows installs pick updates up live.
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Which platforms to build and publish
+        type: choice
+        options: [all, windows]
+        default: all
 
 # Cancel an in-progress run if a new push lands on the same ref — the
 # newer push supersedes it, and its notes still include the cancelled
@@ -44,6 +58,7 @@ jobs:
     outputs:
       version: ${{ steps.compute.outputs.version }}
       tag: ${{ steps.compute.outputs.tag }}
+      platforms: ${{ steps.compute.outputs.platforms }}
       prerelease: ${{ steps.compute.outputs.prerelease }}
       notes: ${{ steps.notes.outputs.notes }}
     steps:
@@ -55,7 +70,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+          PLATFORMS="${{ inputs.platforms || 'all' }}"
+          if [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" == win-* ]]; then
+            PLATFORMS=windows
+          fi
+          echo "platforms=$PLATFORMS" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" != win-* ]]; then
             TAG="${{ github.ref_name }}"
             VERSION="${TAG#v}"
           else
@@ -102,6 +122,7 @@ jobs:
   # downloaders right-click → Open the first time to bypass Gatekeeper.
   build-mac:
     needs: version
+    if: needs.version.outputs.platforms != 'windows'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -197,6 +218,7 @@ jobs:
   # tarball; users `chmod +x` and run.
   build-linux:
     needs: version
+    if: needs.version.outputs.platforms != 'windows'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -243,6 +265,11 @@ jobs:
   # --- Release: download all three artifacts and publish ------------------
   release:
     needs: [version, build-mac, build-windows, build-linux]
+    # a Windows-only release skips the Mac and Linux builds
+    if: >-
+      always() && needs.build-windows.result == 'success' &&
+      contains(fromJSON('["success","skipped"]'), needs.build-mac.result) &&
+      contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -263,9 +290,11 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          cp "artifacts/neoprojector-${VERSION}-mac.zip"        artifacts/neoprojector-mac.zip
-          cp "artifacts/neoprojector-${VERSION}-windows.zip"    artifacts/neoprojector-windows.zip
-          cp "artifacts/neoprojector-${VERSION}-linux.tar.gz"   artifacts/neoprojector-linux.tar.gz
+          for f in mac.zip windows.zip linux.tar.gz; do
+            if [[ -f "artifacts/neoprojector-${VERSION}-${f}" ]]; then
+              cp "artifacts/neoprojector-${VERSION}-${f}" "artifacts/neoprojector-${f}"
+            fi
+          done
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
