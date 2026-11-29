@@ -96,6 +96,18 @@ export function SongShowView({ slides, isLiveAt, onSelect }: ViewProps) {
                     {line || " "}
                   </div>
                 ))}
+                {slide.translation && (
+                  <div className="mt-1.5 border-t border-border/40 pt-1.5">
+                    {slide.translation.split("\n").map((line, i) => (
+                      <div
+                        key={i}
+                        className="text-xs italic leading-relaxed text-muted-foreground"
+                      >
+                        {line || " "}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </motion.div>
           )

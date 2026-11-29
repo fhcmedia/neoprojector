@@ -25,6 +25,7 @@ import {
 } from "@/hooks/use-service-name-format"
 import { DisplaySettings } from "@/features/displays/display-pane"
 import { RestoreDefaultsPanel } from "@/features/settings/restore-defaults"
+import { SongTranslationPanel } from "@/features/settings/song-translation-panel"
 import {
   useBypassDisplayCheck,
   useSetBypassDisplayCheck,
@@ -45,7 +46,7 @@ import { cn } from "@/lib/utils"
 // SettingsSurface renders all settings as ONE scrollable column in the
 // Show pane — no sidebar, no sub-navigation, no separate page. The
 // schedule, displays preview, and library stay visible around it.
-// Order: General, Output, Displays, Bibles.
+// Order: General, Output, Displays, Bibles, Song translation.
 export function SettingsSurface({ onClose }: { onClose: () => void }) {
   return (
     <div className="h-full overflow-y-auto">
@@ -81,6 +82,13 @@ export function SettingsSurface({ onClose }: { onClose: () => void }) {
             description="Pick which translations fill the slots in multi-translation templates."
           />
           <BiblesPanel />
+        </section>
+        <section className="space-y-4">
+          <SectionHeader
+            title="Song translation"
+            description="Translate song sections between Russian and English with Google Gemini, and show both languages on screen."
+          />
+          <SongTranslationPanel />
         </section>
         <section className="space-y-4">
           <SectionHeader

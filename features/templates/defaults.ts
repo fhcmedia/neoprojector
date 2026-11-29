@@ -327,6 +327,66 @@ const DEFAULTS: DefaultTemplate[] = [
       ],
     },
   },
+  {
+    id: -8,
+    name: "Song - Two Languages",
+    kind: "song",
+    viewportW: VW,
+    viewportH: VH,
+    body: {
+      background: bgThemed(),
+      transition: DEFAULT_FADE,
+      // Translated songs (see lib/song-translation.ts): the language
+      // above the "-" line fills primary (top half), the translation
+      // fills tertiary (bottom half). Untranslated sections leave the
+      // bottom box empty. Edit the tertiary box to restyle the
+      // translation. Both boxes fit together, so the two languages
+      // always share one size.
+      crossSlideUniform: true,
+      boxes: [
+        box({
+          slot: "primary",
+          x: 120, y: 100, w: 1680, h: 420,
+          fontSize: 72, fontSizeMin: 36, fitToBox: true,
+          weight: 600, maxLines: 6, lineHeight: 1.25,
+        }),
+        box({
+          slot: "tertiary",
+          x: 120, y: 560, w: 1680, h: 420,
+          fontSize: 72, fontSizeMin: 36, fitToBox: true,
+          weight: 500, italic: true, maxLines: 6, lineHeight: 1.25,
+        }),
+      ],
+    },
+  },
+  {
+    id: -9,
+    name: "Song - Lower Thirds Two Languages",
+    kind: "song",
+    viewportW: VW,
+    viewportH: VH,
+    body: {
+      background: bgTransparent(),
+      transition: DEFAULT_FADE,
+      // Lower thirds for translated songs: first language on the upper
+      // line, the translation smaller and italic just under it.
+      crossSlideUniform: true,
+      boxes: [
+        box({
+          slot: "primary",
+          x: 80, y: 740, w: 1760, h: 150,
+          fontSize: 52, fontSizeMin: 34, fitToBox: true,
+          weight: 500, vAlign: "bottom", maxLines: 2, lineHeight: 1.2,
+        }),
+        box({
+          slot: "tertiary",
+          x: 80, y: 900, w: 1760, h: 110,
+          fontSize: 40, fontSizeMin: 40, fitToBox: false,
+          weight: 400, italic: true, vAlign: "top", maxLines: 2, lineHeight: 1.2,
+        }),
+      ],
+    },
+  },
 ]
 
 // Adapt the defaults into the same shape as DB-backed Template rows so

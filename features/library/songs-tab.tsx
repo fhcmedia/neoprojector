@@ -28,6 +28,7 @@ import {
 } from "@/features/library/api"
 import { useLive } from "@/features/live/live-context"
 import { buildSongSlides } from "@/features/live/slides"
+import { useSongTranslationSettings } from "@/lib/song-translation"
 import { SongShowView } from "@/features/show/show-content-views"
 
 export function SongsTab({ search }: { search: string }) {
@@ -209,7 +210,11 @@ function SongPreview({ songId }: { songId: number | null }) {
   // sharing this keeps "slide N" meaning the same thing, and the
   // rendered text identical, whether a song is sent live from here
   // or from a schedule item in Show pane.
-  const slides = useMemo(() => (data ? buildSongSlides(data) : []), [data])
+  const { topLanguage } = useSongTranslationSettings()
+  const slides = useMemo(
+    () => (data ? buildSongSlides(data, { topLanguage }) : []),
+    [data, topLanguage]
+  )
   const isSongLive = live?.kind === "song" && live?.sourceItemId === null
 
   const sendIndex = useCallback(

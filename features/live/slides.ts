@@ -12,6 +12,12 @@ import type { SongFull } from "@/bindings/neoprojector/services/songs"
 import type { SlotFill } from "@/features/templates/types"
 import { useBibleTranslations } from "@/hooks/use-bible-translations"
 import { songSectionType } from "@/features/songs/section-types"
+import {
+  detectLanguage,
+  splitSectionLines,
+  useSongTranslationSettings,
+  type TopLanguage,
+} from "@/lib/song-translation"
 
 // Slide is the unit a display broadcasts. One Slide per verse for
 // bible ranges, one per section for songs, one for media. The Show
@@ -28,6 +34,10 @@ export type Slide = {
   // sectionType is set for song slides so the show pane can colorize
   // the left accent by type (verse, chorus, bridge, …).
   sectionType?: string
+  // translation is the second-language text of a translated song
+  // section (also sent as fill.tertiary). The show pane shows it dimmed
+  // under the body so the operator sees both languages.
+  translation?: string
   // bibleRef is set for bible slides so live state can carry the exact
   // reference — the library drawer follows it to keep its highlight in
   // sync as the operator navigates from the show pane.
@@ -376,7 +386,17 @@ export function useAdHocBibleSlides(
 // the Library Songs tab) so "slide N" means the same thing and
 // arrow-key navigation / live-highlighting stay consistent no
 // matter where the song was sent from.
-export function buildSongSlides(data: SongFull): Slide[] {
+//
+// Translated sections (see lib/song-translation.ts) hold two languages
+// split by a "-" line. Each half is chunked the same way and chunk N of
+// one half rides on the same slide as chunk N of the other: the top
+// language fills `primary`, the other fills `tertiary` (shown by the
+// "Song - Two Languages" templates; other templates ignore it).
+export function buildSongSlides(
+  data: SongFull,
+  opts: { topLanguage?: TopLanguage } = {}
+): Slide[] {
+  const topLanguage = opts.topLanguage ?? "as-written"
   const title = data.song.title || "(untitled)"
   const counters: Record<string, number> = {}
   const slides: Slide[] = []
@@ -386,29 +406,34 @@ export function buildSongSlides(data: SongFull): Slide[] {
     const number = counters[type]
     const label = `${songSectionType(type).label} ${number}`
 
-    const chunks: string[][] = [[]]
-    for (const line of s.lines) {
-      if (line.text === "") {
-        if (chunks[chunks.length - 1].length > 0) chunks.push([])
-      } else {
-        chunks[chunks.length - 1].push(line.text)
-      }
+    const { original, translation } = splitSectionLines(
+      s.lines.map((l) => l.text)
+    )
+    let top = chunkLines(original)
+    let bottom = translation ? chunkLines(translation) : []
+    // Optional: always put one language on top, whichever was pasted.
+    if (bottom.length > 0 && topLanguage !== "as-written") {
+      const lang = detectLanguage(original.join("\n"))
+      if (lang && lang !== topLanguage) [top, bottom] = [bottom, top]
     }
-    if (chunks[chunks.length - 1].length === 0) chunks.pop()
-    if (chunks.length === 0) continue
+    if (top.length === 0) continue
 
-    for (const chunk of chunks) {
+    top.forEach((chunk, i) => {
       const text = chunk.join("\n")
+      const translated = bottom[i]?.join("\n") ?? ""
       slides.push({
         kind: "song",
         sectionType: type,
         caption: `${title} · ${label}`,
         body: text,
+        translation: translated || undefined,
         // `secondary` is filled in a second pass below — at this point
         // we don't know what the next slide's text will be yet.
-        fill: { primary: text, caption: title },
+        fill: translated
+          ? { primary: text, tertiary: translated, caption: title }
+          : { primary: text, caption: title },
       })
-    }
+    })
   }
 
   // Second pass: link each slide's `secondary` fill to the NEXT slide's
@@ -427,6 +452,21 @@ export function buildSongSlides(data: SongFull): Slide[] {
   return slides
 }
 
+// chunkLines splits lines into slide chunks on blank lines, dropping
+// empty chunks.
+function chunkLines(lines: string[]): string[][] {
+  const chunks: string[][] = [[]]
+  for (const line of lines) {
+    if (line.trim() === "") {
+      if (chunks[chunks.length - 1].length > 0) chunks.push([])
+    } else {
+      chunks[chunks.length - 1].push(line)
+    }
+  }
+  if (chunks[chunks.length - 1].length === 0) chunks.pop()
+  return chunks
+}
+
 export function useSongSlides(
   item: ListServiceItemsWithContentRow | null
 ): { slides: Slide[]; isLoading: boolean } {
@@ -437,7 +477,11 @@ export function useSongSlides(
       Songs.GetSong(item!.song_id) as unknown as Promise<SongFull>,
     enabled,
   })
-  const slides = useMemo(() => (data ? buildSongSlides(data) : []), [data])
+  const { topLanguage } = useSongTranslationSettings()
+  const slides = useMemo(
+    () => (data ? buildSongSlides(data, { topLanguage }) : []),
+    [data, topLanguage]
+  )
   if (!enabled) return { slides: [], isLoading: false }
   if (!data) return { slides: [], isLoading }
   return { slides, isLoading }

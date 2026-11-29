@@ -24,6 +24,10 @@ export const sampleByKind: Record<string, SlotFill> = {
     // upcoming pair, dimmed below the current pair.
     secondary:
       "I once was lost, but now am found\nWas blind, but now I see",
+    // Translation of the current block. Used by the "Two Languages"
+    // song templates (tertiary box) for translated songs.
+    tertiary:
+      "О благодать, как сладок звук,\nЧто спас меня, раба",
     caption: "Verse 1",
   },
   media: {

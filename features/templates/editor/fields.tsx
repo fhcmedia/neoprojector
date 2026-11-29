@@ -449,7 +449,9 @@ export function SlotSelect({
   const slots: { value: SlotName; label: string }[] = [
     { value: "primary", label: "Primary" },
     { value: "secondary", label: "Secondary" },
-    { value: "tertiary", label: "Tertiary" },
+    // Bible: third translation. Song: the translated language of a
+    // translated song (see lib/song-translation.ts).
+    { value: "tertiary", label: "Tertiary / Song translation" },
     { value: "caption", label: "Caption" },
     { value: "media", label: "Media" },
   ]

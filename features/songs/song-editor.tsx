@@ -5,6 +5,8 @@ import {
   ChevronDownIcon,
   CopyIcon,
   GripVerticalIcon,
+  LanguagesIcon,
+  LoaderIcon,
   PlusIcon,
   XIcon,
 } from "lucide-react"
@@ -24,6 +26,15 @@ import {
 } from "@/components/dropdown-menu"
 import { cn } from "@/lib/utils"
 import { songSectionType, songSectionTypes } from "@/features/songs/section-types"
+import {
+  LANGUAGE_NAMES,
+  detectLanguage,
+  joinTranslation,
+  oppositeLanguage,
+  readSongTranslationSettings,
+  splitTranslation,
+  translateLyrics,
+} from "@/lib/song-translation"
 import {
   pickerContainerVariants,
   pickerRowVariants,
@@ -478,6 +489,40 @@ function SectionBlock({
     { type: "song-section" }
   )
 
+  // Translation: the part above the "-" line is what was pasted; the
+  // button offers the other language (Russian <-> English).
+  const { original, translation } = splitTranslation(section.text)
+  const sourceLang = detectLanguage(original)
+  const targetLang = sourceLang ? oppositeLanguage(sourceLang) : null
+  const [translating, setTranslating] = useState(false)
+  const [translateError, setTranslateError] = useState<string | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  async function handleTranslate() {
+    if (!targetLang || translating) return
+    const source = original
+    setTranslateError(null)
+    setTranslating(true)
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    try {
+      const result = await translateLyrics(
+        source,
+        targetLang,
+        readSongTranslationSettings(),
+        ctrl.signal
+      )
+      if (result.trim()) onChangeText(joinTranslation(source, result))
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        setTranslateError((err as Error)?.message || "Translation failed.")
+      }
+    } finally {
+      setTranslating(false)
+    }
+  }
+
   return (
     <div ref={setNodeRef} style={style}>
       <div
@@ -541,13 +586,52 @@ function SectionBlock({
         <div className="flex-1 pl-2">
           <Textarea
             value={section.text}
-            onChange={(e) => onChangeText(e.target.value)}
+            onChange={(e) => {
+              setTranslateError(null)
+              onChangeText(e.target.value)
+            }}
+            readOnly={translating}
             placeholder="One line per line…"
             className={cn(
               "h-full w-full resize-none rounded-none border-0 bg-transparent px-3 py-2 text-xs leading-relaxed text-foreground/90 shadow-none focus-visible:ring-0 dark:bg-transparent",
-              empty ? "min-h-16" : "min-h-12"
+              empty ? "min-h-16" : "min-h-12",
+              translating && "opacity-60"
             )}
           />
+          {targetLang && (
+            <div className="flex flex-wrap items-center justify-end gap-2 px-3 pb-2">
+              {translateError && (
+                <span className="flex-1 text-[11px] text-destructive">
+                  {translateError}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleTranslate}
+                disabled={translating}
+                className={cn(
+                  "flex items-center gap-1.5 rounded border border-border/50 px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none",
+                  // Once translated, the redo button stays out of the
+                  // way until the section is hovered.
+                  translation !== null &&
+                    !translating &&
+                    !translateError &&
+                    "opacity-0 group-hover/section:opacity-100"
+                )}
+              >
+                {translating ? (
+                  <LoaderIcon className="size-3 animate-spin" />
+                ) : (
+                  <LanguagesIcon className="size-3" />
+                )}
+                {translating
+                  ? `Translating to ${LANGUAGE_NAMES[targetLang]}…`
+                  : translation !== null
+                    ? `Re-translate to ${LANGUAGE_NAMES[targetLang]}`
+                    : `Translate to ${LANGUAGE_NAMES[targetLang]}`}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
