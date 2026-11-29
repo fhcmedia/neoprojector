@@ -54,6 +54,27 @@ export function ListVersesIn(book: string, chapter: number, translation: string)
     });
 }
 
+/**
+ * ListVersesMapped returns, for every verse of `chapter` in
+ * fromTranslation, the matching text in toTranslation — keyed by the
+ * fromTranslation verse number. This is what the second and third
+ * translations on screen use: the operator picks a reference in the
+ * primary Bible, and the other Bibles must show the SAME passage even
+ * where they number it differently (Russian Synodal Psalm 22:1 is KJV
+ * Psalm 23:1). bible_translation_map holds the chapters that differ
+ * (see database/seed/versification_rst_kjv.tsv); any other chapter is
+ * returned verse for verse.
+ * 
+ * A verse with no counterpart (a Psalm title Synodal numbers as verse
+ * 1) comes back with empty text. A verse that matches a range (RST Acts
+ * 19:40 = KJV 19:40-41) comes back with the range's texts joined.
+ */
+export function ListVersesMapped(book: string, chapter: number, fromTranslation: string, toTranslation: string): $CancellablePromise<$models.ChapterVerse[]> {
+    return $Call.ByID(845003, book, chapter, fromTranslation, toTranslation).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = database$0.Bible.createFrom;
 const $$createType1 = $Create.Array($$createType0);

@@ -9,6 +9,63 @@ import (
 	"context"
 )
 
+const mapChapter = `-- name: MapChapter :many
+SELECT from_verse, to_chapter, to_verse, to_verse_end
+FROM bible_translation_map
+WHERE from_translation = ? AND to_translation = ?
+  AND book = ? AND from_chapter = ?
+ORDER BY from_verse
+`
+
+type MapChapterParams struct {
+	FromTranslation string `json:"from_translation"`
+	ToTranslation   string `json:"to_translation"`
+	Book            string `json:"book"`
+	FromChapter     int64  `json:"from_chapter"`
+}
+
+type MapChapterRow struct {
+	FromVerse  int64 `json:"from_verse"`
+	ToChapter  int64 `json:"to_chapter"`
+	ToVerse    int64 `json:"to_verse"`
+	ToVerseEnd int64 `json:"to_verse_end"`
+}
+
+// Every mapped verse of one chapter. No rows = the chapter's numbering
+// is the same in both Bibles.
+func (q *Queries) MapChapter(ctx context.Context, arg MapChapterParams) ([]MapChapterRow, error) {
+	rows, err := q.db.QueryContext(ctx, mapChapter,
+		arg.FromTranslation,
+		arg.ToTranslation,
+		arg.Book,
+		arg.FromChapter,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MapChapterRow{}
+	for rows.Next() {
+		var i MapChapterRow
+		if err := rows.Scan(
+			&i.FromVerse,
+			&i.ToChapter,
+			&i.ToVerse,
+			&i.ToVerseEnd,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const mapVerse = `-- name: MapVerse :one
 SELECT to_chapter, to_verse
 FROM bible_translation_map

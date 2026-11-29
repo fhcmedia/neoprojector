@@ -1,0 +1,303 @@
+# Verse map: Russian Synodal (RST) <-> King James (KJV).
+#
+# One line per passage: book <TAB> RST reference <TAB> KJV reference.
+# A reference is chapter:verse or chapter:first-last; "-" means the
+# passage has no counterpart in that Bible (Psalm titles, Greek
+# additions in Daniel/Proverbs/Joshua, the Song of Songs title in KJV).
+# Both sides of a line cover the same text. Equal-length ranges pair
+# verse by verse; otherwise one verse on one side matches the whole
+# range on the other (e.g. RST Acts 19:40 = KJV 19:40-41).
+#
+# Every chapter named here must be covered completely on both sides
+# (versification_test.go checks this against the seed Bibles). Chapters
+# not named here have identical numbering in both Bibles.
+#
+# Book names are the bible_book.name keys (see seed.go).
+# Psalms: Synodal follows the Greek (LXX) chapter numbering and counts
+# most Psalm titles as verse 1 (sometimes verses 1-2).
+Psalms	3:1	-
+Psalms	3:2-9	3:1-8
+Psalms	4:1	-
+Psalms	4:2-9	4:1-8
+Psalms	5:1	-
+Psalms	5:2-13	5:1-12
+Psalms	6:1	-
+Psalms	6:2-11	6:1-10
+Psalms	7:1	-
+Psalms	7:2-18	7:1-17
+Psalms	8:1	-
+Psalms	8:2-10	8:1-9
+Psalms	9:1	-
+Psalms	9:2-21	9:1-20
+Psalms	9:22-39	10:1-18
+Psalms	10:1-7	11:1-7
+Psalms	11:1	-
+Psalms	11:2-9	12:1-8
+Psalms	12:1	-
+Psalms	12:2-5	13:1-4
+Psalms	12:6	13:5-6
+Psalms	13:1-7	14:1-7
+Psalms	14:1-5	15:1-5
+Psalms	15:1-11	16:1-11
+Psalms	16:1-15	17:1-15
+Psalms	17:1	-
+Psalms	17:2-51	18:1-50
+Psalms	18:1	-
+Psalms	18:2-15	19:1-14
+Psalms	19:1	-
+Psalms	19:2-10	20:1-9
+Psalms	20:1	-
+Psalms	20:2-14	21:1-13
+Psalms	21:1	-
+Psalms	21:2-32	22:1-31
+Psalms	22:1-6	23:1-6
+Psalms	23:1-10	24:1-10
+Psalms	24:1-22	25:1-22
+Psalms	25:1-12	26:1-12
+Psalms	26:1-14	27:1-14
+Psalms	27:1-9	28:1-9
+Psalms	28:1-11	29:1-11
+Psalms	29:1	-
+Psalms	29:2-13	30:1-12
+Psalms	30:1	-
+Psalms	30:2-25	31:1-24
+Psalms	31:1-11	32:1-11
+Psalms	32:1-22	33:1-22
+Psalms	33:1	-
+Psalms	33:2-23	34:1-22
+Psalms	34:1-28	35:1-28
+Psalms	35:1	-
+Psalms	35:2-13	36:1-12
+Psalms	36:1-40	37:1-40
+Psalms	37:1	-
+Psalms	37:2-23	38:1-22
+Psalms	38:1	-
+Psalms	38:2-14	39:1-13
+Psalms	39:1	-
+Psalms	39:2-18	40:1-17
+Psalms	40:1	-
+Psalms	40:2-14	41:1-13
+Psalms	41:1	-
+Psalms	41:2-12	42:1-11
+Psalms	42:1-5	43:1-5
+Psalms	43:1	-
+Psalms	43:2-27	44:1-26
+Psalms	44:1	-
+Psalms	44:2-18	45:1-17
+Psalms	45:1	-
+Psalms	45:2-12	46:1-11
+Psalms	46:1	-
+Psalms	46:2-10	47:1-9
+Psalms	47:1	-
+Psalms	47:2-15	48:1-14
+Psalms	48:1	-
+Psalms	48:2-21	49:1-20
+Psalms	49:1-23	50:1-23
+Psalms	50:1-2	-
+Psalms	50:3-21	51:1-19
+Psalms	51:1-2	-
+Psalms	51:3-11	52:1-9
+Psalms	52:1	-
+Psalms	52:2-7	53:1-6
+Psalms	53:1-2	-
+Psalms	53:3-9	54:1-7
+Psalms	54:1	-
+Psalms	54:2-24	55:1-23
+Psalms	55:1	-
+Psalms	55:2-14	56:1-13
+Psalms	56:1	-
+Psalms	56:2-12	57:1-11
+Psalms	57:1	-
+Psalms	57:2-12	58:1-11
+Psalms	58:1	-
+Psalms	58:2-18	59:1-17
+Psalms	59:1-2	-
+Psalms	59:3-14	60:1-12
+Psalms	60:1	-
+Psalms	60:2-9	61:1-8
+Psalms	61:1	-
+Psalms	61:2-13	62:1-12
+Psalms	62:1	-
+Psalms	62:2-12	63:1-11
+Psalms	63:1	-
+Psalms	63:2-11	64:1-10
+Psalms	64:1	-
+Psalms	64:2-14	65:1-13
+Psalms	65:1-20	66:1-20
+Psalms	66:1	-
+Psalms	66:2-8	67:1-7
+Psalms	67:1	-
+Psalms	67:2-36	68:1-35
+Psalms	68:1	-
+Psalms	68:2-37	69:1-36
+Psalms	69:1	-
+Psalms	69:2-6	70:1-5
+Psalms	70:1-24	71:1-24
+Psalms	71:1-20	72:1-20
+Psalms	72:1-28	73:1-28
+Psalms	73:1-23	74:1-23
+Psalms	74:1	-
+Psalms	74:2-11	75:1-10
+Psalms	75:1	-
+Psalms	75:2-13	76:1-12
+Psalms	76:1	-
+Psalms	76:2-21	77:1-20
+Psalms	77:1-72	78:1-72
+Psalms	78:1-13	79:1-13
+Psalms	79:1	-
+Psalms	79:2-20	80:1-19
+Psalms	80:1	-
+Psalms	80:2-17	81:1-16
+Psalms	81:1-8	82:1-8
+Psalms	82:1	-
+Psalms	82:2-19	83:1-18
+Psalms	83:1	-
+Psalms	83:2-13	84:1-12
+Psalms	84:1	-
+Psalms	84:2-14	85:1-13
+Psalms	85:1-17	86:1-17
+Psalms	86:1-7	87:1-7
+Psalms	87:1	-
+Psalms	87:2-19	88:1-18
+Psalms	88:1	-
+Psalms	88:2-53	89:1-52
+Psalms	89:1	-
+Psalms	89:2-5	90:1-4
+Psalms	89:6	90:5-6
+Psalms	89:7-17	90:7-17
+Psalms	90:1-16	91:1-16
+Psalms	91:1	-
+Psalms	91:2-16	92:1-15
+Psalms	92:1-5	93:1-5
+Psalms	93:1-23	94:1-23
+Psalms	94:1-11	95:1-11
+Psalms	95:1-13	96:1-13
+Psalms	96:1-12	97:1-12
+Psalms	97:1-9	98:1-9
+Psalms	98:1-9	99:1-9
+Psalms	99:1-5	100:1-5
+Psalms	100:1-8	101:1-8
+Psalms	101:1	-
+Psalms	101:2-29	102:1-28
+Psalms	102:1-22	103:1-22
+Psalms	103:1-35	104:1-35
+Psalms	104:1-45	105:1-45
+Psalms	105:1-48	106:1-48
+Psalms	106:1-43	107:1-43
+Psalms	107:1	-
+Psalms	107:2-14	108:1-13
+Psalms	108:1-31	109:1-31
+Psalms	109:1-7	110:1-7
+Psalms	110:1-10	111:1-10
+Psalms	111:1-10	112:1-10
+Psalms	112:1-9	113:1-9
+Psalms	113:1-8	114:1-8
+Psalms	113:9-26	115:1-18
+Psalms	114:1-7	116:1-7
+Psalms	114:8	116:8-9
+Psalms	114:9	-
+Psalms	115:1-10	116:10-19
+Psalms	116:1-2	117:1-2
+Psalms	117:1-29	118:1-29
+Psalms	118:1-176	119:1-176
+Psalms	119:1-7	120:1-7
+Psalms	120:1-8	121:1-8
+Psalms	121:1-9	122:1-9
+Psalms	122:1-4	123:1-4
+Psalms	123:1-8	124:1-8
+Psalms	124:1-5	125:1-5
+Psalms	125:1-6	126:1-6
+Psalms	126:1-5	127:1-5
+Psalms	127:1-6	128:1-6
+Psalms	128:1-8	129:1-8
+Psalms	129:1-8	130:1-8
+Psalms	130:1-3	131:1-3
+Psalms	131:1-18	132:1-18
+Psalms	132:1-3	133:1-3
+Psalms	133:1-3	134:1-3
+Psalms	134:1-21	135:1-21
+Psalms	135:1-26	136:1-26
+Psalms	136:1-9	137:1-9
+Psalms	137:1-8	138:1-8
+Psalms	138:1-24	139:1-24
+Psalms	139:1	-
+Psalms	139:2-14	140:1-13
+Psalms	140:1-10	141:1-10
+Psalms	141:1-7	142:1-7
+Psalms	142:1-12	143:1-12
+Psalms	143:1-15	144:1-15
+Psalms	144:1-21	145:1-21
+Psalms	145:1-10	146:1-10
+Psalms	146:1-11	147:1-11
+Psalms	147:1-9	147:12-20
+Psalms	151:1-7	-
+
+# Other books
+Leviticus	14:1-54	14:1-54
+Leviticus	14:55	14:55-56
+Leviticus	14:56	14:57
+Numbers	12:1-15	12:1-15
+Numbers	13:1	12:16
+Numbers	13:2-34	13:1-33
+Numbers	29:1-39	29:1-39
+Numbers	30:1	29:40
+Numbers	30:2-17	30:1-16
+Joshua	5:1-15	5:1-15
+Joshua	5:16	6:1
+Joshua	6:1-26	6:2-27
+Joshua	24:1-33	24:1-33
+Joshua	24:34-36	-
+I Samuel	20:1-41	20:1-41
+I Samuel	20:42-43	20:42
+I Samuel	23:1-28	23:1-28
+I Samuel	24:1	23:29
+I Samuel	24:2-23	24:1-22
+Job	39:1-30	39:1-30
+Job	39:31-35	40:1-5
+Job	40:1-19	40:6-24
+Job	40:20-27	41:1-8
+Job	41:1-26	41:9-34
+Proverbs	4:1-27	4:1-27
+Proverbs	4:28-29	-
+Proverbs	13:1-13	13:1-13
+Proverbs	13:14	-
+Proverbs	13:15-26	13:14-25
+Proverbs	18:1-7	18:1-7
+Proverbs	18:8	-
+Proverbs	18:9-25	18:8-24
+Ecclesiastes	4:1-16	4:1-16
+Ecclesiastes	4:17	5:1
+Ecclesiastes	5:1-19	5:2-20
+Song of Solomon	-	1:1
+Song of Solomon	1:1-16	1:2-17
+Song of Solomon	6:1-12	6:1-12
+Song of Solomon	7:1	6:13
+Song of Solomon	7:2-14	7:1-13
+Isaiah	3:1-18	3:1-18
+Isaiah	3:19	3:19-20
+Isaiah	3:20-25	3:21-26
+Daniel	3:1-23	3:1-23
+Daniel	3:24-90	-
+Daniel	3:91-97	3:24-30
+Daniel	3:98-100	4:1-3
+Daniel	4:1-34	4:4-37
+Daniel	13:1-64	-
+Daniel	14:1-42	-
+Hosea	13:1-15	13:1-15
+Hosea	14:1	13:16
+Hosea	14:2-10	14:1-9
+Jonah	1:1-16	1:1-16
+Jonah	2:1	1:17
+Jonah	2:2-11	2:1-10
+Acts	19:1-39	19:1-39
+Acts	19:40	19:40-41
+Romans	14:1-23	14:1-23
+Romans	14:24-26	16:25-27
+Romans	16:1-24	16:1-24
+II Corinthians	11:1-31	11:1-31
+II Corinthians	11:32	11:32-33
+II Corinthians	13:1-11	13:1-11
+II Corinthians	13:12	13:12-13
+II Corinthians	13:13	13:14
+III John	1:1-13	1:1-13
+III John	1:14-15	1:14

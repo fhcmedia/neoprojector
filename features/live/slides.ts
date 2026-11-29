@@ -163,6 +163,33 @@ function useChapterIn(
   })
 }
 
+// Fetches the second/third translation for a chapter picked in the
+// primary translation, keyed by the PRIMARY verse numbers. Bibles
+// number some passages differently (Russian Synodal Psalm 22 is KJV
+// Psalm 23, and Synodal counts most Psalm titles as verse 1), so the
+// Go side maps each primary verse to the matching verse(s) of the
+// other Bible via bible_translation_map. Chapters that number the same
+// come back verse for verse.
+function useMappedChapterIn(
+  book: string | undefined,
+  chapter: number | undefined,
+  fromTranslation: string | null,
+  translation: string | null,
+  enabled: boolean
+) {
+  return useQuery({
+    queryKey: ["bible", "verses-mapped", book, chapter, fromTranslation, translation],
+    queryFn: () =>
+      Bible.ListVersesMapped(
+        book!,
+        chapter!,
+        fromTranslation ?? "",
+        translation!
+      ) as unknown as Promise<ChapterVerse[]>,
+    enabled: enabled && !!book && !!chapter && !!translation,
+  })
+}
+
 function lookupVerse(verses: ChapterVerse[] | undefined, verse: number): string {
   return verses?.find((v) => v.verse === verse)?.text ?? ""
 }
@@ -184,15 +211,17 @@ export function useBibleSlides(
     translations.primary,
     enabled
   )
-  const secondary = useChapterIn(
+  const secondary = useMappedChapterIn(
     item?.book,
     item?.chapter,
+    translations.primary,
     translations.secondary,
     enabled && !!translations.secondary
   )
-  const tertiary = useChapterIn(
+  const tertiary = useMappedChapterIn(
     item?.book,
     item?.chapter,
+    translations.primary,
     translations.tertiary,
     enabled && !!translations.tertiary
   )
@@ -280,9 +309,13 @@ function buildCombinedBibleSlide(
 ): Slide | null {
   const join = (data: ChapterVerse[] | undefined) => {
     const parts: string[] = []
+    let prev = ""
     for (let n = start; n <= end; n++) {
       const t = lookupVerse(data, n)
-      if (t) parts.push(`${superscript(n)} ${t}`)
+      // Two primary verses can map to one verse of another Bible
+      // (Synodal 1 Samuel 20:42-43 = KJV 20:42) — show it once.
+      if (t && t !== prev) parts.push(`${superscript(n)} ${t}`)
+      prev = t
     }
     return parts.join(" ")
   }
@@ -322,15 +355,17 @@ export function useAdHocBibleSlides(
   const { state: translations } = useBibleTranslations()
   const enabled = !!book && !!chapter
   const primary = useChapterIn(book, chapter, translations.primary, enabled)
-  const secondary = useChapterIn(
+  const secondary = useMappedChapterIn(
     book,
     chapter,
+    translations.primary,
     translations.secondary,
     enabled && !!translations.secondary
   )
-  const tertiary = useChapterIn(
+  const tertiary = useMappedChapterIn(
     book,
     chapter,
+    translations.primary,
     translations.tertiary,
     enabled && !!translations.tertiary
   )

@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS bible_translation_map (
   from_verse       INTEGER NOT NULL,
   to_chapter       INTEGER NOT NULL,
   to_verse         INTEGER NOT NULL,
+  -- Last verse of the matching range; 0 = just to_verse (migration 0024).
+  to_verse_end     INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (from_translation, to_translation, book, from_chapter, from_verse)
 );
 

@@ -39,6 +39,7 @@ type BibleTranslationMap struct {
 	FromVerse       int64  `json:"from_verse"`
 	ToChapter       int64  `json:"to_chapter"`
 	ToVerse         int64  `json:"to_verse"`
+	ToVerseEnd      int64  `json:"to_verse_end"`
 }
 
 type BibleVerse struct {

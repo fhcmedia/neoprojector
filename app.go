@@ -157,6 +157,13 @@ func (a *App) runInit(splash application.Window) {
 	}
 	log.Info("seeding complete")
 
+	// Verse map between Bibles that number chapters/verses differently
+	// (Russian Synodal vs KJV Psalms). A failure only means the second
+	// translation falls back to the same verse number, so log and go on.
+	if err := seed.SeedVersification(a.db); err != nil {
+		log.Error("seeding verse map", "err", err)
+	}
+
 	emit("splash:status", "Preparing workspace...")
 	emit("splash:progress", 90)
 	pause(300 * time.Millisecond)
