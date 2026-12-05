@@ -226,3 +226,6 @@ func FetchEngine(url, sha, dir string) (string, error) {
 	}
 	return fmt.Sprintf("installed %d bytes into %s", n, dest), nil
 }
+
+// Background hides the console window of a helper process (for other packages).
+func Background(cmd *exec.Cmd) { background(cmd) }

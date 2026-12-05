@@ -188,16 +188,21 @@ func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
 	cores := s.Hardware().Cores
 	t := listenThreads(cores)
 	l := &listener{model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: &tailBuffer{max: 8 << 10}, cli: cli, modelPath: modelPath, threads: t}
-	// two runs at once: small drafts the words every second (grey), the chosen model
-	// writes the accurate line; with small chosen, a second small run drafts
+	// two runs at once: a light model drafts the words every second (grey), the
+	// chosen model writes the accurate line. The draft must stay cheap: on the church
+	// PC a small-model draft on 3 threads slowed turbo from ~2 s to ~10 s a phrase.
+	// Base (2 threads) when it's downloaded; small only when it's not the main model.
 	if model.ID != "whisper-base" && cores >= 8 {
-		if m, ok := modelByID("whisper-small"); ok && installed(m) {
+		for _, id := range []string{"whisper-base", "whisper-small"} {
+			m, ok := modelByID(id)
+			if !ok || !installed(m) || id == model.ID {
+				continue
+			}
 			if p, err := target(m); err == nil {
-				// split the physical cores (half the logical ones) instead of oversubscribing:
-				// 12 cores -> turbo 9 threads, small 3
-				l.draftThreads = max(2, cores/8)
+				l.draftThreads = 2
 				l.draftModel, l.threads = p, max(4, t-l.draftThreads)
 				t = l.threads
+				break
 			}
 		}
 	}

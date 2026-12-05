@@ -50,6 +50,7 @@ const HARD_MAX = Math.round(7000 / FRAME_MS)
 const PARTIAL_EVERY = 900 // ms
 const MAX_LINES = 400
 const CATCHUP_MAX = 25 * RATE // merge queued phrases up to 25 s into one run
+const DRAFT_MAX = 8 * RATE
 
 // Auto speed: most accurate first; step down when it can't keep up, climb back when it's fast
 export const LADDER = ["whisper-turbo", "whisper-small", "whisper-base"]
@@ -313,7 +314,8 @@ export class Listener {
     const parts = [...(this.inflight ? [this.inflight] : []), ...this.finals, ...this.seg]
     if (!parts.length) return
     let audio = concat(parts)
-    if (audio.length > CATCHUP_MAX) audio = audio.subarray(audio.length - CATCHUP_MAX)
+    // only the newest 8 s: a long draft competes with the accurate run for the processor
+    if (audio.length > DRAFT_MAX) audio = audio.subarray(audio.length - DRAFT_MAX)
     this.partialBusy = true
     const gen = this.gen
     const done = this.finalsDone
@@ -330,7 +332,7 @@ export class Listener {
 
   private label(note = "") {
     const { model, gpu, mode } = this.hw
-    return `${model}${this.draft ? " + Whisper small for live text" : ""}${gpu ? " · graphics card" : " · processor"}${mode === "cli" && !this.draft ? " · no live preview" : ""}${this.auto ? " · auto speed" : ""}${note ? ` · ${note}` : ""}`
+    return `${model}${this.draft ? " + live text" : ""}${gpu ? " · graphics card" : " · processor"}${mode === "cli" && !this.draft ? " · no live preview" : ""}${this.auto ? " · auto speed" : ""}${note ? ` · ${note}` : ""}`
   }
 
   /** Auto speed: after each phrase, decide whether to switch model. */

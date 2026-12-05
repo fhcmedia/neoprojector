@@ -17,7 +17,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -274,6 +276,8 @@ func (s *Service) run(c command) (string, error) {
 	switch c.Cmd {
 	case "ping":
 		return "pong", nil
+	case "crashes":
+		return crashReports()
 	case "unpair":
 		go func() { time.Sleep(time.Second); s.Disconnect() }()
 		return "unpaired", nil
@@ -334,4 +338,18 @@ func tailLog(n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// crashReports: the last Windows "Application Error" events (which program
+// crashed, and in which DLL), read-only.
+func crashReports() (string, error) {
+	if runtime.GOOS != "windows" {
+		return "windows only", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "wevtutil", "qe", "Application", "/q:*[System[Provider[@Name='Application Error']]]", "/c:8", "/rd:true", "/f:text")
+	verseai.Background(cmd) // no console window over the projector
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
