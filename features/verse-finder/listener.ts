@@ -269,7 +269,16 @@ export class Listener {
 
   private prompt() {
     const lang = getLanguage()
-    const recent = this.state.lines.slice(-3).map((l) => l.text).join(" ").slice(-220)
+    // only clean recent lines: a looped or garbled line in the prompt makes whisper repeat it
+    const recent = this.state.lines
+      .slice(-2)
+      .map((l) => l.text)
+      .filter((t) => {
+        const w = t.toLowerCase().split(/\s+/).filter(Boolean)
+        return w.length > 0 && new Set(w).size / w.length > 0.6
+      })
+      .join(" ")
+      .slice(-160)
     return `${SEED[lang] || ""} ${recent}`.trim()
   }
 
@@ -342,7 +351,11 @@ export class Listener {
     if (to < 0) return
     this.lags = this.fasts = 0
     try {
-      const r = await this.engine.start(this.ladder[to])
+      // never hang on a switch: give up after 40 s and keep going on the current model
+      const r = await Promise.race([
+        this.engine.start(this.ladder[to]),
+        new Promise<never>((_, bad) => setTimeout(() => bad(new Error("switch timed out")), 40_000)),
+      ])
       if (gen !== this.gen) return
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || this.ladder[to]))
       this.hw = { mode: r.mode || "", gpu: !!r.gpu, model: r.model }

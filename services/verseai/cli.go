@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // transcribeCLI runs whisper-cli on one phrase (used when whisper-server
@@ -44,6 +45,7 @@ func (l *listener) useFallback(failed string) {
 	if l.cli == failed && l.fallback != "" {
 		l.cli, l.fallback = l.fallback, ""
 		gpuFailed.Store(true)
+		mark(markGPU)
 	}
 }
 
@@ -76,7 +78,7 @@ func (l *listener) runCLI(cli, model string, threads int, pcm []byte, opts Trans
 		lang = "auto"
 	}
 	// greedy decoding; temperature fallback stays on (it re-decodes when the text loops)
-	args := []string{"-m", model, "-f", f.Name(), "-l", lang, "-t", fmt.Sprint(threads), "-nt", "-np", "-bs", "1", "-bo", "1", "-ac", fmt.Sprint(audioCtx(len(pcm)))}
+	args := []string{"-m", model, "-f", f.Name(), "-l", lang, "-t", fmt.Sprint(threads), "-nt", "-np", "-sns", "-bs", "1", "-bo", "1", "-ac", fmt.Sprint(audioCtx(len(pcm)))}
 	if p := strings.TrimSpace(opts.Prompt); p != "" {
 		args = append(args, "--prompt", p)
 	}
@@ -98,7 +100,49 @@ func (l *listener) runCLI(cli, model string, threads int, pcm []byte, opts Trans
 		}
 		return "", fmt.Errorf("speech recognition failed (%v): %s", err, tail)
 	}
-	return dedupe(strings.Join(strings.Fields(out.String()), " ")), nil
+	return cleanText(out.String()), nil
+}
+
+// cleanText: whisper's output on one line, with its loops removed.
+func cleanText(s string) string {
+	return collapseRepeats(dedupe(strings.Join(strings.Fields(s), " ")))
+}
+
+// collapseRepeats removes a run of words repeated right after itself, of any
+// length up to 12 words: "Край далекий Край далекий Край далекий" -> "Край
+// далекий" (whisper loops like this on singing and music). Runs of 1-3 words
+// collapse only from the third time.
+func collapseRepeats(s string) string {
+	words := strings.Fields(s)
+	norm := func(w string) string {
+		return strings.ToLower(strings.TrimFunc(w, func(r rune) bool { return unicode.IsPunct(r) }))
+	}
+	same := func(i, j, n int) bool {
+		for k := 0; k < n; k++ {
+			if norm(words[i+k]) != norm(words[j+k]) {
+				return false
+			}
+		}
+		return true
+	}
+	for changed := true; changed; {
+		changed = false
+		for n := 1; n <= 12 && !changed; n++ { // shortest loop first: "A B A B A B A B" is A B four times
+			for i := 0; i+2*n <= len(words); i++ {
+				c := 1 // copies in a row
+				for i+(c+1)*n <= len(words) && same(i, i+c*n, n) {
+					c++
+				}
+				// short runs ("слава Богу, слава Богу") are real speech twice; a third time is a loop
+				if c >= 3 || (c == 2 && n >= 4) {
+					words = append(words[:i+n], words[i+c*n:]...)
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // dedupe drops a sentence repeated right after itself ("Ибо так возлюбил Бог мир.

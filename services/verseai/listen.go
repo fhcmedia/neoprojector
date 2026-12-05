@@ -19,6 +19,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -51,6 +52,9 @@ type listener struct {
 
 var errCrashed = errors.New("speech server crashed")
 
+// probe: a server that accepts the connection but never answers mustn't hang listening
+var probe = &http.Client{Timeout: 2 * time.Second}
+
 // ListenInfo is what Start listening reports back.
 type ListenInfo struct {
 	Running bool   `json:"running"`
@@ -68,8 +72,24 @@ type ListenInfo struct {
 // gpuFailed: the graphics-card build crashed this session; stay on the processor until restart.
 var gpuFailed atomic.Bool
 
+// Failures worth remembering across restarts, so listening doesn't retry a
+// crash every time it starts (a marker file in the AI folder).
+const (
+	markGPU    = "speech-gpu-failed"    // the graphics-card build crashed on this computer
+	markServer = "speech-server-failed" // whisper-server crashed: use whisper-cli right away
+)
+
+func mark(name string) {
+	os.MkdirAll(aiDir(), 0o755)
+	os.WriteFile(filepath.Join(aiDir(), name), nil, 0o644)
+}
+func marked(name string) bool {
+	_, err := os.Stat(filepath.Join(aiDir(), name))
+	return err == nil
+}
+
 func whisperEngine() (id string, gpu bool) {
-	if m, ok := modelByID("engine-whisper-vulkan"); ok && installed(m) && !gpuFailed.Load() {
+	if m, ok := modelByID("engine-whisper-vulkan"); ok && installed(m) && !gpuFailed.Load() && !marked(markGPU) {
 		return m.ID, true
 	}
 	return "engine-whisper-cpu", false
@@ -135,7 +155,12 @@ func (s *Service) StartListening(modelID string) (ListenInfo, error) {
 	if err != nil {
 		return ListenInfo{}, err
 	}
-	info, err := s.startServer(exe, modelPath, model)
+	var info ListenInfo
+	if marked(markServer) {
+		err = errCrashed // crashed before on this computer: straight to whisper-cli
+	} else if info, err = s.startServer(exe, modelPath, model); errors.Is(err, errCrashed) {
+		mark(markServer)
+	}
 	if errors.Is(err, errCrashed) {
 		// some whisper.cpp builds' server crashes on Windows; whisper-cli from the same folder still works
 		cli, cerr := engineExe(engine, "whisper-cli")
@@ -222,20 +247,21 @@ func (s *Service) startServer(exe, modelPath string, model Model) (ListenInfo, e
 	l := &listener{cmd: cmd, url: fmt.Sprintf("http://127.0.0.1:%d", port), model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: logs}
 	go func() { cmd.Wait(); close(l.done) }()
 	// loading a model takes a few seconds (turbo: ~2 s from an SSD)
-	deadline := time.Now().Add(60 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		select {
 		case <-l.done:
 			return ListenInfo{}, fmt.Errorf("%w while loading (exit code %d): %s", errCrashed, cmd.ProcessState.ExitCode(), l.logs.lastN(4))
 		default:
 		}
-		if r, err := http.Get(l.url + "/"); err == nil {
+		if r, err := probe.Get(l.url + "/"); err == nil {
 			r.Body.Close()
 			break
 		}
 		if time.Now().After(deadline) {
 			cmd.Process.Kill()
-			return ListenInfo{}, errors.New("speech recognition took too long to start")
+			<-l.done
+			return ListenInfo{}, fmt.Errorf("%w: took too long to start", errCrashed)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -347,7 +373,7 @@ func transcribe(base string, pcm []byte, opts TranscribeOptions) (string, error)
 	if out.Error != "" {
 		return "", errors.New(out.Error)
 	}
-	return strings.Join(strings.Fields(out.Text), " "), nil
+	return cleanText(out.Text), nil
 }
 
 func wavHeader(n int) []byte {

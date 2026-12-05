@@ -76,6 +76,12 @@ func Check(ctx context.Context, current string) (*Info, error) {
 	if semver.Prerelease(cur) != "" {
 		rel, err = fetchNewest(ctx)
 	} else {
+		// the releases/latest page redirect costs no API quota (60 an hour per address,
+		// shared by every machine behind the church's internet); only call the API
+		// when that page names a newer version
+		if tag, perr := latestTag(ctx); perr == nil && semver.IsValid(tag) && semver.Compare(tag, cur) <= 0 {
+			return nil, nil
+		}
 		rel, err = fetchLatest(ctx)
 	}
 	if err != nil || rel == nil {
@@ -113,6 +119,29 @@ func evaluate(rel *ghRelease, cur, suffix string) (*Info, error) {
 		}, nil
 	}
 	return nil, fmt.Errorf("release %s has no asset matching %q", rel.TagName, suffix)
+}
+
+const latestPage = "https://github.com/fhcmedia/neoprojector/releases/latest"
+
+// latestTag reads the newest stable release tag from where the releases/latest
+// page redirects (…/releases/tag/v0.1.52), without the API.
+func latestTag(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, latestPage, nil)
+	if err != nil {
+		return "", err
+	}
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	i := strings.LastIndex(loc, "/tag/")
+	if resp.StatusCode/100 != 3 || i < 0 {
+		return "", fmt.Errorf("releases page: %s", resp.Status)
+	}
+	return loc[i+len("/tag/"):], nil
 }
 
 func fetchLatest(ctx context.Context) (*ghRelease, error) {
