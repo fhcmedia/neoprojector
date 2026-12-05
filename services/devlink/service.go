@@ -278,6 +278,10 @@ func (s *Service) run(c command) (string, error) {
 		return "pong", nil
 	case "crashes":
 		return crashReports()
+	case "phrase-audio": // a recent stretch's audio, base64 WAV (back: 1 = latest)
+		var p struct{ Back int }
+		json.Unmarshal(c.Args, &p)
+		return verseai.RecentPhrase(max(1, p.Back))
 	case "unpair":
 		go func() { time.Sleep(time.Second); s.Disconnect() }()
 		return "unpaired", nil

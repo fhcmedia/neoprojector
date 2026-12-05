@@ -330,6 +330,9 @@ func (s *Service) Transcribe(pcm string, opts TranscribeOptions) (string, error)
 	if l.small {
 		opts.Prompt = ""
 	}
+	if !opts.Draft {
+		keepPhrase(raw)
+	}
 	if l.cli != "" {
 		return l.transcribeCLI(raw, opts)
 	}

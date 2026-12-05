@@ -84,10 +84,22 @@ const SEED: Record<string, string> = {
   auto: "",
 }
 
+/** Gain that brings the stretch's peak to about -3 dBFS (at most 20x): a faint
+ *  pulpit feed on the line input otherwise reaches whisper too quiet to read. */
+export function normalGain(samples: Float32Array): number {
+  let peak = 0
+  for (let i = 0; i < samples.length; i++) {
+    const a = Math.abs(samples[i])
+    if (a > peak) peak = a
+  }
+  return peak > 0 ? Math.min(20, 0.7 / peak) : 1
+}
+
 function toBase64(samples: Float32Array): string {
   const pcm = new Int16Array(samples.length)
+  const g = normalGain(samples)
   for (let i = 0; i < samples.length; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]))
+    const s = Math.max(-1, Math.min(1, samples[i] * g))
     pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff
   }
   const bytes = new Uint8Array(pcm.buffer)
