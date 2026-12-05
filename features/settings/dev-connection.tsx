@@ -7,7 +7,8 @@ import type { Status } from "@/bindings/neoprojector/services/devlink/models"
 // DevConnection — Settings › AI Verse Finder › Developer connection. Type
 // the 6-digit PIN the developer gives you; while connected they can run
 // diagnostics on this computer (a fixed list: hardware, model files, the
-// speech engine's output, logs). Nothing else. Disconnect any time.
+// speech engine's output, logs) and watch the Live sermon. Nothing else.
+// It stays paired across restarts until Disconnect is pressed here.
 
 export function DevConnection() {
   const qc = useQueryClient()
@@ -44,7 +45,8 @@ export function DevConnection() {
             {s.last ? ` · last check: ${s.last}` : ""}
           </div>
           <div className="text-[11px] text-muted-foreground">
-            They can run diagnostics on this computer (hardware, AI model files, the speech engine, logs). Nothing else.
+            Stays connected, also after restarts, until you press Disconnect. The developer can run diagnostics here
+            (hardware, AI model files, the speech engine, logs) and watch the Live sermon. Nothing else.
           </div>
           <button
             type="button"

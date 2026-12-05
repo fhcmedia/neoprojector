@@ -2,8 +2,9 @@
 // types a PIN from the developer into Settings › AI Verse Finder, and the
 // app connects to the relay (neoprojector-relay on Railway). The developer
 // can then run diagnostics from the fixed list below and read logs. There is
-// no shell: only these commands exist. It never connects by itself, and
-// Disconnect (or closing the app) ends it.
+// no shell: only these commands exist. Once paired it stays connected, also
+// after restarts, until someone presses Disconnect on this computer (or the
+// developer unpairs it from the dashboard).
 package devlink
 
 import (
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/adrg/xdg"
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"neoprojector/services/verseai"
 )
@@ -91,16 +93,12 @@ func post(path, token string, body any, out any) error {
 // Connect pairs with the developer using the PIN they gave.
 func (s *Service) Connect(pin string) error {
 	s.Disconnect()
-	host, _ := os.Hostname()
 	var r struct{ Token string }
-	if err := post("/device/join", "", map[string]string{"pin": pin, "name": host}, &r); err != nil {
+	if err := post("/device/join", "", map[string]string{"pin": pin, "name": hostname()}, &r); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	s.mu.Lock()
-	s.token, s.cancel, s.since, s.last = r.Token, cancel, time.Now(), ""
-	s.mu.Unlock()
-	go s.loop(ctx, r.Token)
+	saveToken(r.Token)
+	s.start(r.Token)
 	return nil
 }
 
@@ -109,15 +107,61 @@ func (s *Service) Disconnect() {
 	tok, cancel := s.token, s.cancel
 	s.token, s.cancel = "", nil
 	s.mu.Unlock()
+	saveToken("")
 	if cancel != nil {
 		cancel()
+	}
+	if tok != "" {
 		post("/device/bye", tok, map[string]string{}, nil)
 	}
 }
 
-func (s *Service) ServiceShutdown() error {
-	s.Disconnect()
+// ServiceStartup reconnects a paired computer.
+func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	if tok := savedToken(); tok != "" {
+		s.start(tok)
+	}
 	return nil
+}
+
+// ServiceShutdown stops polling but keeps the pairing for the next launch.
+func (s *Service) ServiceShutdown() error {
+	s.mu.Lock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func tokenPath() string { return filepath.Join(xdg.ConfigHome, "neoprojector", "devlink.json") }
+
+func savedToken() string {
+	b, err := os.ReadFile(tokenPath())
+	if err != nil {
+		return ""
+	}
+	var v struct{ Token string }
+	json.Unmarshal(b, &v)
+	return v.Token
+}
+
+func saveToken(tok string) {
+	if tok == "" {
+		os.Remove(tokenPath())
+		return
+	}
+	os.MkdirAll(filepath.Dir(tokenPath()), 0o700)
+	b, _ := json.Marshal(map[string]string{"token": tok})
+	os.WriteFile(tokenPath(), b, 0o600)
+}
+
+func (s *Service) start(tok string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	s.token, s.cancel, s.since, s.last = tok, cancel, time.Now(), ""
+	s.mu.Unlock()
+	go s.loop(ctx, tok)
 }
 
 // Log sends lines to the developer while connected (the Live sermon panel reports its errors here).
@@ -170,15 +214,17 @@ func (s *Service) loop(ctx context.Context, tok string) {
 	for ctx.Err() == nil {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, relay+"/device/next", nil)
 		req.Header.Set("X-Device-Token", tok)
+		req.Header.Set("X-Device-Name", hostname())
 		resp, err := client.Do(req)
 		if err == nil && resp.StatusCode == http.StatusUnauthorized {
 			resp.Body.Close()
 			s.mu.Lock()
 			if s.token == tok {
 				s.token, s.cancel = "", nil
+				saveToken("")
 			}
 			s.mu.Unlock()
-			return // the developer ended the session
+			return // unpaired by the developer
 		}
 		if err != nil || resp.StatusCode != http.StatusOK {
 			if resp != nil {
@@ -228,6 +274,9 @@ func (s *Service) run(c command) (string, error) {
 	switch c.Cmd {
 	case "ping":
 		return "pong", nil
+	case "unpair":
+		go func() { time.Sleep(time.Second); s.Disconnect() }()
+		return "unpaired", nil
 	case "diag":
 		return s.ai.Diagnostics(), nil
 	case "logs":
@@ -258,6 +307,8 @@ func (s *Service) run(c command) (string, error) {
 	}
 	return "", fmt.Errorf("unknown command %q (ping, diag, logs, listen-test, engine, listen-start, listen-stop, download, fetch-engine, sample)", c.Cmd)
 }
+
+func hostname() string { h, _ := os.Hostname(); return h }
 
 // tailLog: the end of the app's log file.
 func tailLog(n int) string {
