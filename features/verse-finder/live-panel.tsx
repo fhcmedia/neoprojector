@@ -35,6 +35,7 @@ function listener(): Listener {
   // stream to the developer's dashboard over the developer connection (dropped when not connected)
   let last = ""
   let lastStatus = ""
+  let lastPhrase = 0
   let lastPartial = ""
   let lastLevel = 0
   let lines = 0
@@ -46,6 +47,12 @@ function listener(): Listener {
     if (line !== last) {
       last = line
       DevLink.Log(line).catch(() => {})
+    }
+    // one line per phrase in the dashboard's activity log: audio length, time taken, text
+    if (s.phrase && s.phrase.n !== lastPhrase) {
+      lastPhrase = s.phrase.n
+      const p = s.phrase
+      DevLink.Log(`phrase ${p.sec}s audio → ${(p.ms / 1000).toFixed(1)}s${p.dropped ? ` DROPPED (${p.dropped})` : ""}: ${p.text.slice(0, 120)}`).catch(() => {})
     }
     const st = { status: s.status, error: s.error || "", model: s.model || "", input: s.input || "", latency: s.latency || 0, busy: s.busy, speaking: s.speaking }
     const stKey = JSON.stringify({ ...st, latency: Math.round(st.latency / 100) })

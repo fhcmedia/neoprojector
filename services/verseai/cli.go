@@ -77,8 +77,9 @@ func (l *listener) runCLI(cli, model string, threads int, pcm []byte, opts Trans
 	if lang == "" {
 		lang = "auto"
 	}
-	// greedy decoding; temperature fallback stays on (it re-decodes when the text loops)
-	args := []string{"-m", model, "-f", f.Name(), "-l", lang, "-t", fmt.Sprint(threads), "-nt", "-np", "-sns", "-bs", "1", "-bo", "1", "-ac", fmt.Sprint(audioCtx(len(pcm)))}
+	// greedy, no temperature fallback: on music and noise the fallback re-decoded a
+	// phrase up to 5 more times (seconds each); loops are collapsed afterwards instead
+	args := []string{"-m", model, "-f", f.Name(), "-l", lang, "-t", fmt.Sprint(threads), "-nt", "-np", "-nf", "-sns", "-bs", "1", "-bo", "1", "-ac", fmt.Sprint(audioCtx(len(pcm)))}
 	if p := strings.TrimSpace(opts.Prompt); p != "" {
 		args = append(args, "--prompt", p)
 	}

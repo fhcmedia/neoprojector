@@ -192,7 +192,11 @@ func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
 	if model.ID == "whisper-turbo" && cores >= 8 {
 		if m, ok := modelByID("whisper-small"); ok && installed(m) {
 			if p, err := target(m); err == nil {
-				l.draftModel, l.draftThreads = p, max(2, cores/4)
+				// split the physical cores (half the logical ones) instead of oversubscribing:
+				// 12 cores -> turbo 9 threads, small 3
+				l.draftThreads = max(2, cores/8)
+				l.draftModel, l.threads = p, max(4, t-l.draftThreads)
+				t = l.threads
 			}
 		}
 	}

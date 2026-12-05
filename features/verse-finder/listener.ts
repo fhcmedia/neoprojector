@@ -26,6 +26,8 @@ export type ListenState = {
   busy: boolean // recognition running
   /** recent recognition time per phrase, ms */
   latency?: number
+  /** the last phrase recognised, for diagnostics */
+  phrase?: { n: number; sec: number; ms: number; text: string; dropped?: string }
 }
 
 export type Transcriber = {
@@ -385,7 +387,9 @@ export class Listener {
         this.set({ latency: this.state.latency ? this.state.latency * 0.6 + ms * 0.4 : ms })
         this.inflight = null
         this.finalsDone++
-        if (text && !isJunk(text)) this.addLine(text)
+        const dropped = !text ? "empty" : isJunk(text) ? "junk" : undefined
+        this.set({ phrase: { n: this.finalsDone, sec: Math.round((audio.length / RATE) * 10) / 10, ms: Math.round(ms), text, dropped } })
+        if (!dropped) this.addLine(text)
         if (this.draft && (this.seg.length || this.finals.length)) this.partial() // redraft what's still unwritten
         else if (!this.seg.length && !this.finals.length) this.set({ partial: "" })
         await this.tune(ms, gen)
