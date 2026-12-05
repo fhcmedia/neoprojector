@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Events } from "@wailsio/runtime"
 import { CheckIcon, CpuIcon, DownloadIcon, LoaderIcon, XIcon } from "lucide-react"
@@ -11,6 +11,8 @@ import type {
 import { cn } from "@/lib/utils"
 import { AudioInputPanel, useSavedAudioInput } from "./audio-input-panel"
 import { DevConnection } from "./dev-connection"
+import { Switch } from "@/components/switch"
+import { getAutoStart, setAutoStart } from "@/features/verse-finder/listener"
 
 // VerseFinderPanel — Settings → AI Verse Finder (Windows only). This
 // first part shows what the computer has, which models fit next to
@@ -202,9 +204,29 @@ function ReadyCheck({ modelsReady, downloading }: { modelsReady: boolean; downlo
         </div>
       ))}
       <div className="text-[11px] text-muted-foreground">
-        {ready ? "Live listening and verse suggestions come in the next update." : "Best done outside a service."}
+        {ready ? "Open Live sermon (the microphone button at the top) to see what it hears." : "Best done outside a service."}
       </div>
+      <AutoStartRow />
     </div>
+  )
+}
+
+function AutoStartRow() {
+  const [on, setOn] = useState(getAutoStart)
+  return (
+    <label className="flex items-center justify-between gap-3 pt-1.5 text-[11px]">
+      <span>
+        <span className="font-medium">Start listening when NeoProjector opens</span>
+        <span className="block text-muted-foreground">Live sermon starts by itself a few seconds after launch and after updates. Stop it any time.</span>
+      </span>
+      <Switch
+        checked={on}
+        onCheckedChange={(v: boolean) => {
+          setOn(v)
+          setAutoStart(v)
+        }}
+      />
+    </label>
   )
 }
 

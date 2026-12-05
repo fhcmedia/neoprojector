@@ -69,6 +69,10 @@ const isJunk = (t: string) => JUNK.some((r) => r.test(t.trim()))
 const LANG_KEY = "neoprojector.verseai.language"
 export const getLanguage = () => localStorage.getItem(LANG_KEY) || "ru"
 export const setLanguage = (l: string) => localStorage.setItem(LANG_KEY, l)
+const AUTO_KEY = "neoprojector.verseai.autoStart"
+/** Start listening when NeoProjector opens (on unless turned off in Settings). */
+export const getAutoStart = () => localStorage.getItem(AUTO_KEY) !== "0"
+export const setAutoStart = (on: boolean) => localStorage.setItem(AUTO_KEY, on ? "1" : "0")
 const MODEL_KEY = "neoprojector.verseai.speechModel"
 export const getSpeechModel = () => localStorage.getItem(MODEL_KEY) || ""
 export const setSpeechModel = (m: string) => localStorage.setItem(MODEL_KEY, m)

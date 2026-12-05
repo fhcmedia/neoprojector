@@ -6,7 +6,7 @@ import { AudioInputPanel } from "@/features/settings/audio-input-panel"
 import { cn } from "@/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import type { ModelStatus } from "@/bindings/neoprojector/services/verseai/models"
-import { getLanguage, getListener, getSpeechModel, setLanguage, setListenerEngine, setSpeechModel, useListenState, type Listener } from "./listener"
+import { getAutoStart, getLanguage, getListener, getSpeechModel, setLanguage, setListenerEngine, setSpeechModel, useListenState, type Listener } from "./listener"
 
 // LiveSermon — the microphone button in the top bar (Windows only) and the
 // Live sermon panel it opens: start/stop listening, the audio check, what
@@ -87,10 +87,27 @@ function listener(): Listener {
   return l
 }
 
+let autoStarted = false // once per launch: a Stop press stays stopped
+
 export function LiveSermonButton() {
   const l = listener()
   const s = useListenState(l)
   const [open, setOpen] = useState(false)
+
+  // auto start (Settings › AI Verse Finder): a few seconds after launch, when a speech model is downloaded
+  useEffect(() => {
+    if (autoStarted || !getAutoStart()) return
+    autoStarted = true
+    const t = setTimeout(async () => {
+      try {
+        const models = (await VerseAI.Models()) as unknown as ModelStatus[]
+        if (models.some((m) => m.kind === "speech" && m.installed) && l.state.status === "idle") await l.start()
+      } catch {
+        // not set up yet: nothing to start
+      }
+    }, 3000)
+    return () => clearTimeout(t)
+  }, [l])
   const on = s?.status === "listening"
   return (
     <>
