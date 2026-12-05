@@ -1,0 +1,312 @@
+import { useSyncExternalStore } from "react"
+import { getSavedAudioInput, openInput } from "@/features/settings/audio-input-panel"
+import { refText, spotRefs, type SpottedRef } from "./spot-refs"
+
+// The live listener: opens the chosen audio input, cuts the sermon into
+// stretches at the preacher's pauses, sends each stretch to speech
+// recognition and keeps the transcript and the Bible references it hears.
+// While a sentence is still going, it re-sends the stretch so far about
+// once a second, so words appear (grey) before the pause; at the pause
+// the final text replaces them. One instance for the whole app: it keeps
+// listening when the panel is closed.
+
+export type Line = { id: number; text: string; at: number; refs: SpottedRef[] }
+export type HeardRef = SpottedRef & { key: string; text: string; at: number; count: number }
+export type ListenState = {
+  status: "idle" | "starting" | "listening" | "error"
+  error?: string
+  model?: string
+  input?: string
+  inputMissing?: boolean
+  lines: Line[]
+  partial: string
+  refs: HeardRef[]
+  level: number // dBFS, live
+  speaking: boolean
+  busy: boolean // recognition running
+  /** recent recognition time per phrase, ms */
+  latency?: number
+}
+
+export type Transcriber = {
+  start: (modelId: string) => Promise<{ model: string }>
+  stop: () => Promise<void>
+  transcribe: (pcmBase64: string, opts: { language: string; prompt: string }) => Promise<string>
+}
+
+const RATE = 16000
+const FRAME = 2048 // 128 ms at 16 kHz
+const FRAME_MS = (FRAME / RATE) * 1000
+const PREROLL = 3 // frames kept before speech starts
+const END_SILENCE = 5 // ~640 ms of quiet ends a stretch
+const SOFT_MAX = Math.round(8000 / FRAME_MS) // after 8 s, cut at the next dip
+const HARD_MAX = Math.round(14000 / FRAME_MS)
+const PARTIAL_EVERY = 1100 // ms
+const MAX_LINES = 400
+
+// things whisper "hears" in silence or music
+const JUNK = [
+  /продолжение следует/i, /субтитр/i, /редактор/i, /спасибо за просмотр/i, /подписывайтесь/i,
+  /thank you for watching/i, /^[\s\p{P}]*(you|thank you|bye)[\s\p{P}]*$/iu, /^[\s\p{P}]*$/u, /^\[.*\]$/, /^\(.*\)$/, /amara\.org/i, /dimatorzok/i,
+]
+const isJunk = (t: string) => JUNK.some((r) => r.test(t.trim()))
+
+const LANG_KEY = "neoprojector.verseai.language"
+export const getLanguage = () => localStorage.getItem(LANG_KEY) || "ru"
+export const setLanguage = (l: string) => localStorage.setItem(LANG_KEY, l)
+const MODEL_KEY = "neoprojector.verseai.speechModel"
+export const getSpeechModel = () => localStorage.getItem(MODEL_KEY) || ""
+export const setSpeechModel = (m: string) => localStorage.setItem(MODEL_KEY, m)
+
+const SEED: Record<string, string> = {
+  ru: "Проповедь. Евангелие от Иоанна 3:16. Послание к Римлянам 8:28. Псалом 22.",
+  en: "Sermon. John 3:16. Romans 8:28. Psalm 23.",
+  auto: "",
+}
+
+function toBase64(samples: Float32Array): string {
+  const pcm = new Int16Array(samples.length)
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]))
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff
+  }
+  const bytes = new Uint8Array(pcm.buffer)
+  let bin = ""
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+const concat = (frames: Float32Array[]) => {
+  const out = new Float32Array(frames.reduce((a, f) => a + f.length, 0))
+  let o = 0
+  for (const f of frames) {
+    out.set(f, o)
+    o += f.length
+  }
+  return out
+}
+
+export class Listener {
+  state: ListenState = { status: "idle", lines: [], partial: "", refs: [], level: -100, speaking: false, busy: false }
+  private subs = new Set<() => void>()
+  private stopAudio: (() => void) | null = null
+  private seq = 0
+  // stretching
+  private pre: Float32Array[] = []
+  private seg: Float32Array[] = []
+  private quiet = 0
+  private floor = -60
+  private lastPartial = 0
+  private partialBusy = false
+  private finals: Float32Array[] = [] // waiting to be recognised, in order
+  private finalBusy = false
+  private gen = 0 // bumps on stop so late answers are dropped
+
+  constructor(private engine: Transcriber) {}
+
+  subscribe = (fn: () => void) => {
+    this.subs.add(fn)
+    return () => this.subs.delete(fn)
+  }
+  private set(p: Partial<ListenState>) {
+    this.state = { ...this.state, ...p }
+    this.subs.forEach((f) => f())
+  }
+
+  async start() {
+    if (this.state.status === "starting" || this.state.status === "listening") return
+    this.set({ status: "starting", error: undefined })
+    const gen = ++this.gen
+    try {
+      const saved = getSavedAudioInput()
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput")
+      const dev = saved && (devs.find((d) => d.deviceId === saved.deviceId) || devs.find((d) => d.label === saved.label))
+      // open the microphone first: it fails fast, the model takes seconds
+      const stream = await openInput(dev ? dev.deviceId : undefined)
+      const { model } = await this.engine.start(getSpeechModel())
+      if (gen !== this.gen) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
+      const ctx = new AudioContext({ sampleRate: RATE })
+      const src = ctx.createMediaStreamSource(stream)
+      const proc = ctx.createScriptProcessor(FRAME, 1, 1)
+      const mute = ctx.createGain()
+      mute.gain.value = 0
+      proc.onaudioprocess = (e) => this.onFrame(new Float32Array(e.inputBuffer.getChannelData(0)))
+      src.connect(proc)
+      proc.connect(mute)
+      mute.connect(ctx.destination)
+      const track = stream.getAudioTracks()[0]
+      track?.addEventListener("ended", () => {
+        this.set({ status: "error", error: "The audio input was disconnected. Check the cable or the USB interface, then start again." })
+        this.teardown()
+      })
+      this.stopAudio = () => {
+        proc.disconnect()
+        src.disconnect()
+        stream.getTracks().forEach((t) => t.stop())
+        ctx.close()
+      }
+      this.set({
+        status: "listening",
+        model,
+        input: track?.label || dev?.label || "Default input",
+        inputMissing: !!saved && !dev,
+      })
+    } catch (e) {
+      if (gen !== this.gen) return
+      const name = (e as { name?: string })?.name
+      const msg =
+        name === "NotAllowedError"
+          ? "Windows blocked the microphone. Settings › Privacy & security › Microphone: allow desktop apps."
+          : name === "NotReadableError"
+            ? "The audio input is busy in another program, or failed to open."
+            : String((e as Error)?.message || e)
+      this.set({ status: "error", error: msg })
+      this.teardown()
+    }
+  }
+
+  async stop() {
+    this.gen++
+    this.teardown()
+    this.set({ status: "idle", partial: "", level: -100, speaking: false, busy: false })
+  }
+
+  private teardown() {
+    this.stopAudio?.()
+    this.stopAudio = null
+    this.pre = []
+    this.seg = []
+    this.finals = []
+    this.partialBusy = this.finalBusy = false
+    this.engine.stop().catch(() => {})
+  }
+
+  clear() {
+    this.set({ lines: [], partial: "", refs: [] })
+  }
+
+  // ---------- cutting the audio into stretches ----------
+  private onFrame(f: Float32Array) {
+    let sum = 0
+    for (const s of f) sum += s * s
+    const db = sum ? 10 * Math.log10(sum / f.length) : -100
+    // the room's noise floor: drops at once, rises slowly
+    this.floor = db < this.floor ? db : this.floor + 0.05
+    const loud = db > Math.max(this.floor + 10, -55)
+
+    if (!this.seg.length) {
+      this.pre.push(f)
+      if (this.pre.length > PREROLL) this.pre.shift()
+      if (loud) {
+        this.seg = [...this.pre]
+        this.pre = []
+        this.quiet = 0
+        this.lastPartial = performance.now()
+      }
+    } else {
+      this.seg.push(f)
+      this.quiet = loud ? 0 : this.quiet + 1
+      const n = this.seg.length
+      const dip = db < Math.max(this.floor + 13, -52)
+      if ((this.quiet >= END_SILENCE && n > 8) || (n >= SOFT_MAX && dip) || n >= HARD_MAX) {
+        // drop most of the trailing silence
+        const keep = this.quiet >= END_SILENCE ? n - this.quiet + 2 : n
+        this.finals.push(concat(this.seg.slice(0, keep)))
+        this.seg = []
+        this.quiet = 0
+        this.pump()
+      } else if (this.quiet >= END_SILENCE && n <= 8) {
+        this.seg = [] // a cough or a click
+      } else if (performance.now() - this.lastPartial > PARTIAL_EVERY && n > 6) {
+        this.lastPartial = performance.now()
+        this.partial()
+      }
+    }
+    this.set({ level: db, speaking: this.seg.length > 0 })
+  }
+
+  private prompt() {
+    const lang = getLanguage()
+    const recent = this.state.lines.slice(-3).map((l) => l.text).join(" ").slice(-220)
+    return `${SEED[lang] || ""} ${recent}`.trim()
+  }
+
+  private async partial() {
+    // finals first: never let a partial delay a finished sentence
+    if (this.partialBusy || this.finalBusy || this.finals.length) return
+    this.partialBusy = true
+    const gen = this.gen
+    try {
+      const text = await this.engine.transcribe(toBase64(concat(this.seg)), { language: getLanguage(), prompt: this.prompt() })
+      if (gen === this.gen && this.seg.length && !isJunk(text)) this.set({ partial: text })
+    } catch {
+      // the final will report errors
+    } finally {
+      this.partialBusy = false
+    }
+  }
+
+  private async pump() {
+    if (this.finalBusy) return
+    this.finalBusy = true
+    this.set({ busy: true })
+    const gen = this.gen
+    while (this.finals.length && gen === this.gen) {
+      const audio = this.finals.shift()!
+      try {
+        const t0 = performance.now()
+        const text = (await this.engine.transcribe(toBase64(audio), { language: getLanguage(), prompt: this.prompt() })).trim()
+        if (gen !== this.gen) return
+        const ms = performance.now() - t0
+        this.set({ latency: this.state.latency ? this.state.latency * 0.6 + ms * 0.4 : ms })
+        if (text && !isJunk(text)) this.addLine(text)
+        if (!this.seg.length) this.set({ partial: "" })
+      } catch (e) {
+        if (gen !== this.gen) return
+        this.set({ status: "error", error: String((e as Error)?.message || e) })
+        this.teardown()
+        return
+      }
+    }
+    this.finalBusy = false
+    this.set({ busy: false })
+  }
+
+  private addLine(text: string) {
+    // references can span two stretches: look at this one together with the one before
+    const prev = this.state.lines[this.state.lines.length - 1]?.text || ""
+    const refsHere = spotRefs(text)
+    const joined = spotRefs(`${prev} ${text}`).filter((r) => !spotRefs(prev).some((p) => refText(p) === refText(r)))
+    const found = joined.length >= refsHere.length ? joined : refsHere
+    const now = Date.now()
+    const refs = [...this.state.refs]
+    for (const r of found) {
+      const key = refText(r)
+      const i = refs.findIndex((x) => x.key === key)
+      if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said: r.said })
+      else refs.push({ ...r, key, text: key, at: now, count: 1 })
+    }
+    refs.sort((a, b) => b.at - a.at)
+    const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found }].slice(-MAX_LINES)
+    this.set({ lines, refs: refs.slice(0, 30), partial: "" })
+  }
+}
+
+let shared: Listener | null = null
+export function setListenerEngine(engine: Transcriber) {
+  shared = new Listener(engine)
+  return shared
+}
+export function getListener() {
+  return shared
+}
+
+export function useListenState(l: Listener | null): ListenState | null {
+  return useSyncExternalStore(
+    (fn) => (l ? l.subscribe(fn) : () => {}),
+    () => l?.state ?? null
+  )
+}

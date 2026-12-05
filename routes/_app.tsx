@@ -35,6 +35,8 @@ import { useKeybinds } from "@/hooks/use-keybinds"
 import { CommandPalette } from "@/features/command-palette/command-palette"
 import { UiScaleProvider } from "@/hooks/use-ui-scale"
 import logo from "@/assets/logo.png"
+import { LiveSermonButton } from "@/features/verse-finder/live-panel"
+import { useVerseFinderSupported } from "@/features/settings/verse-finder-panel"
 
 export const Route = createFileRoute("/_app")({
   component: AppShell,
@@ -57,6 +59,7 @@ function AppShell() {
   const stopMut = useStopLive()
   const { republish } = useLive()
   useKeybinds()
+  const verseFinder = useVerseFinderSupported()
   // Debounce the "Saving" indicator. Fast optimistic mutations — e.g.
   // toggling a display's routing or power from the preview pane — trip
   // useIsMutating for only a few dozen ms, which flashed the amber
@@ -110,6 +113,7 @@ function AppShell() {
           </span>
         </Link>
         <div className="flex items-stretch">
+          {verseFinder && <LiveSermonButton />}
           <Link
             to="/"
             search={(prev) =>

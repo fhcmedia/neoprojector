@@ -46,8 +46,35 @@ export function Remove(id: string): $CancellablePromise<void> {
     return $Call.ByID(1554480877, id);
 }
 
+/**
+ * StartListening starts the speech engine with a speech model ("" = the
+ * fastest good one installed) and waits until it has loaded. Only the Start
+ * listening button calls it.
+ */
+export function StartListening(modelID: string): $CancellablePromise<$models.ListenInfo> {
+    return $Call.ByID(1219046592, modelID).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
+ * StopListening stops the speech engine and frees its memory.
+ */
+export function StopListening(): $CancellablePromise<void> {
+    return $Call.ByID(3389240538);
+}
+
+/**
+ * Transcribe turns audio into text. pcm is base64 of 16-bit little-endian
+ * mono samples at 16 kHz (at most 30 seconds).
+ */
+export function Transcribe(pcm: string, opts: $models.TranscribeOptions): $CancellablePromise<string> {
+    return $Call.ByID(1028516886, pcm, opts);
+}
+
 // Private type creation functions
 const $$createType0 = $models.Hardware.createFrom;
 const $$createType1 = $models.ModelStatus.createFrom;
 const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = $models.Recommendation.createFrom;
+const $$createType4 = $models.ListenInfo.createFrom;

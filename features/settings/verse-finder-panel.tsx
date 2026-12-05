@@ -81,7 +81,8 @@ export function VerseFinderPanel() {
   }
   const h = hw.data
   const r = rec.data
-  const recommended = new Set([r.speech, r.embed, r.llm, r.engine, "engine-whisper-cpu"].filter(Boolean))
+  // whisper-small too: live listening runs speech on the processor, where small keeps up in real time
+  const recommended = new Set([r.speech, "whisper-small", r.embed, r.llm, r.engine, "engine-whisper-cpu"].filter(Boolean))
   const want = models.data.filter((m) => recommended.has(m.id))
   const missing = want.filter((m) => !m.installed && !m.downloading)
   const others = models.data.filter((m) => !recommended.has(m.id))

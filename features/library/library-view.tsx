@@ -147,6 +147,17 @@ export function LibraryView({
     "neoprojector.bibleSearch",
     ""
   )
+  // "Verses heard" in the Live sermon panel opens a reference here
+  useEffect(() => {
+    const on = (e: Event) => {
+      const text = (e as CustomEvent<string>).detail
+      if (!text) return
+      setActive("bible")
+      setBibleSearch(text)
+    }
+    window.addEventListener("neoprojector:open-bible-ref", on)
+    return () => window.removeEventListener("neoprojector:open-bible-ref", on)
+  }, [setActive, setBibleSearch])
   const [songSearch, setSongSearch] = useSessionState<string>(
     "neoprojector.songSearch",
     ""

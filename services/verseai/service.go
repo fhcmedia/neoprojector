@@ -30,6 +30,9 @@ type Service struct {
 	mu      sync.Mutex
 	hw      *Hardware
 	running map[string]*job
+
+	lmu    sync.Mutex
+	listen *listener
 }
 
 type job struct {

@@ -10,7 +10,9 @@ export {
     GPU,
     Hardware,
     Kind,
+    ListenInfo,
     ModelStatus,
     Recommendation,
-    Tier
+    Tier,
+    TranscribeOptions
 } from "./models.js";

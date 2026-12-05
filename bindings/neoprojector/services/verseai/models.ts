@@ -126,6 +126,42 @@ export enum Kind {
 };
 
 /**
+ * ListenInfo is what Start listening reports back.
+ */
+export class ListenInfo {
+    "running": boolean;
+    "model": string;
+    "modelId": string;
+    "threads": number;
+
+    /** Creates a new ListenInfo instance. */
+    constructor($$source: Partial<ListenInfo> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("model" in $$source)) {
+            this["model"] = "";
+        }
+        if (!("modelId" in $$source)) {
+            this["modelId"] = "";
+        }
+        if (!("threads" in $$source)) {
+            this["threads"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ListenInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ListenInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ListenInfo($$parsedSource as Partial<ListenInfo>);
+    }
+}
+
+/**
  * ModelStatus is a catalog entry plus what's on this computer.
  */
 export class ModelStatus {
@@ -274,6 +310,41 @@ export enum Tier {
     TierMedium = "medium",
     TierLight = "light",
 };
+
+/**
+ * TranscribeOptions tune one request.
+ */
+export class TranscribeOptions {
+    /**
+     * "ru", "en" or "auto"
+     */
+    "language": string;
+
+    /**
+     * the words just before, so names and references stay consistent
+     */
+    "prompt": string;
+
+    /** Creates a new TranscribeOptions instance. */
+    constructor($$source: Partial<TranscribeOptions> = {}) {
+        if (!("language" in $$source)) {
+            this["language"] = "";
+        }
+        if (!("prompt" in $$source)) {
+            this["prompt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TranscribeOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TranscribeOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TranscribeOptions($$parsedSource as Partial<TranscribeOptions>);
+    }
+}
 
 // Private type creation functions
 const $$createType0 = GPU.createFrom;

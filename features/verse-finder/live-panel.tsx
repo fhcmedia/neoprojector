@@ -1,0 +1,257 @@
+import { useEffect, useRef, useState } from "react"
+import { BookOpenIcon, LoaderIcon, MicIcon, SlidersHorizontalIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
+import { Service as VerseAI } from "@/bindings/neoprojector/services/verseai"
+import { AudioInputPanel } from "@/features/settings/audio-input-panel"
+import { cn } from "@/lib/utils"
+import { useQuery } from "@tanstack/react-query"
+import type { ModelStatus } from "@/bindings/neoprojector/services/verseai/models"
+import { getLanguage, getListener, getSpeechModel, setLanguage, setListenerEngine, setSpeechModel, useListenState, type Listener } from "./listener"
+
+// LiveSermon — the microphone button in the top bar (Windows only) and the
+// Live sermon panel it opens: start/stop listening, the audio check, what
+// the preacher is saying as it's said, and the Bible references heard
+// (click one to open it in the Bible tab, then show it as usual).
+// The panel floats over the app without blocking it, and listening keeps
+// going when it's closed.
+
+/** asks the Bible tab to show a reference (features/library/library-view listens) */
+export function openBibleRef(text: string) {
+  window.dispatchEvent(new CustomEvent("neoprojector:open-bible-ref", { detail: text }))
+}
+
+function listener(): Listener {
+  return (
+    getListener() ||
+    setListenerEngine({
+      start: async (id) => ({ model: (await VerseAI.StartListening(id)).model }),
+      stop: () => VerseAI.StopListening(),
+      transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, opts),
+    })
+  )
+}
+
+export function LiveSermonButton() {
+  const l = listener()
+  const s = useListenState(l)
+  const [open, setOpen] = useState(false)
+  const on = s?.status === "listening"
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Live sermon"
+        title={on ? "Listening to the sermon" : "Live sermon: listen and find verses"}
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "relative grid w-12 place-items-center transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+          open ? "bg-muted text-foreground" : "text-muted-foreground"
+        )}
+      >
+        <MicIcon className="h-4 w-4" />
+        {on && <span className="absolute top-3 right-3 h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />}
+        {s?.status === "error" && <span className="absolute top-3 right-3 h-1.5 w-1.5 rounded-full bg-amber-500" />}
+      </button>
+      {open && <LivePanel l={l} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
+function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
+  const s = useListenState(l)!
+  const [lang, setLang] = useState(getLanguage)
+  const [audio, setAudio] = useState(false)
+  const [modelId, setModelId] = useState(getSpeechModel)
+  const speech = useQuery({
+    queryKey: ["verseai", "models"],
+    queryFn: () => VerseAI.Models() as unknown as Promise<ModelStatus[]>,
+    select: (list) => list.filter((m) => m.kind === "speech" && m.installed),
+  })
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+
+  useEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [s.lines.length, s.partial])
+
+  const on = s.status === "listening"
+  const starting = s.status === "starting"
+  const pct = Math.max(0, Math.min(100, ((s.level + 60) / 60) * 100))
+
+  return (
+    <div
+      role="dialog"
+      aria-label="Live sermon"
+      className="fixed top-14 right-2 bottom-2 z-40 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl"
+    >
+      <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
+        <MicIcon className="size-4" />
+        <div className="flex-1 text-sm font-medium">Live sermon</div>
+        <select
+          value={lang}
+          onChange={(e) => {
+            setLang(e.target.value)
+            setLanguage(e.target.value)
+          }}
+          className="h-7 rounded-md border border-border/50 bg-transparent px-1.5 text-[11px]"
+          title="Language the preacher speaks"
+        >
+          <option value="ru">Русский</option>
+          <option value="en">English</option>
+          <option value="auto">Auto</option>
+        </select>
+        <button type="button" onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground">
+          <XIcon className="size-4" />
+        </button>
+      </div>
+
+      <div className="space-y-2 border-b border-border/50 px-3 py-2.5">
+        <div className="flex items-center gap-2">
+          {on || starting ? (
+            <button
+              type="button"
+              onClick={() => l.stop()}
+              className="flex h-8 items-center gap-1.5 rounded-md bg-red-600 px-3 text-xs font-medium text-white hover:bg-red-500"
+            >
+              {starting ? <LoaderIcon className="size-3.5 animate-spin" /> : <SquareIcon className="size-3" />}
+              {starting ? "Starting… (tap to cancel)" : "Stop listening"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => l.start()}
+              className="flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              <MicIcon className="size-3.5" /> Start listening
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setAudio((a) => !a)}
+            className={cn(
+              "flex h-8 items-center gap-1.5 rounded-md border border-border/50 px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
+              audio && "bg-muted text-foreground"
+            )}
+          >
+            <SlidersHorizontalIcon className="size-3.5" /> Audio check
+          </button>
+        </div>
+        {on && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+              <span className="truncate">{s.input}</span>
+              <span>{s.busy ? "recognising…" : s.speaking ? "hearing speech" : "waiting for speech"}</span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded bg-muted">
+              <div
+                className={cn("h-full transition-[width] duration-100", s.level > -1 ? "bg-destructive" : s.level > -42 ? "bg-emerald-500" : "bg-amber-500")}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <div className="text-[10px] text-muted-foreground/70">
+              {s.model} · on this computer
+              {s.latency ? ` · ${(s.latency / 1000).toFixed(1)} s per phrase` : ""}
+              {s.latency && s.latency > 2500 ? " · slow: try a faster model" : ""}
+            </div>
+            {s.inputMissing && (
+              <div className="text-[11px] text-amber-500">The chosen input isn't connected, so the default input is used. Open Audio check to pick another.</div>
+            )}
+          </div>
+        )}
+        {!on && !starting && (speech.data?.length ?? 0) > 1 && (
+          <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            Speech model
+            <select
+              value={modelId}
+              onChange={(e) => {
+                setModelId(e.target.value)
+                setSpeechModel(e.target.value)
+              }}
+              className="h-7 flex-1 rounded-md border border-border/50 bg-transparent px-1.5 text-[11px] text-foreground"
+            >
+              <option value="">Automatic (fastest good one)</option>
+              {speech.data!.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} · {m.id === "whisper-turbo" ? "most accurate, slower" : m.id === "whisper-small" ? "fast, accurate" : "fastest, misses words"}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!on && !starting && speech.data && speech.data.length === 0 && (
+          <div className="text-[11px] text-muted-foreground">Download a speech model first: Settings › AI Verse Finder.</div>
+        )}
+        {s.status === "error" && <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">{s.error}</div>}
+      </div>
+
+      {audio && (
+        <div className="max-h-[45%] overflow-y-auto border-b border-border/50 px-3">
+          <AudioInputPanel />
+        </div>
+      )}
+
+      {s.refs.length > 0 && (
+        <div className="space-y-1 border-b border-border/50 px-3 py-2">
+          <div className="text-[11px] font-medium text-muted-foreground">Verses heard</div>
+          <div className="flex max-h-28 flex-col gap-1 overflow-y-auto">
+            {s.refs.map((r) => (
+              <button
+                key={r.key}
+                type="button"
+                onClick={() => openBibleRef(r.text)}
+                title="Open in the Bible tab"
+                className="flex items-center gap-2 rounded-md border border-border/40 px-2 py-1 text-left hover:bg-muted"
+              >
+                <BookOpenIcon className="size-3.5 shrink-0 text-primary" />
+                <span className="text-xs font-medium">{r.text}</span>
+                <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">“{r.said}”</span>
+                {r.count > 1 && <span className="text-[10px] text-muted-foreground">×{r.count}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        }}
+        className="flex-1 space-y-1.5 overflow-y-auto px-3 py-2 text-[13px] leading-relaxed"
+      >
+        {!s.lines.length && !s.partial && (
+          <div className="pt-6 text-center text-[11px] text-muted-foreground">
+            {on ? "Words appear here as the preacher speaks." : "Press Start listening when the sermon begins. Everything runs on this computer."}
+          </div>
+        )}
+        {s.lines.map((line) => (
+          <p key={line.id}>
+            {line.text}
+            {line.refs.map((r) => (
+              <button
+                key={r.said}
+                type="button"
+                onClick={() => openBibleRef(`${r.book} ${r.chapter}${r.verseStart ? `:${r.verseStart}` : ""}`)}
+                className="ml-1 rounded bg-primary/10 px-1 text-[11px] font-medium text-primary hover:bg-primary/20"
+              >
+                {r.book} {r.chapter}
+                {r.verseStart ? `:${r.verseStart}` : ""}
+                {r.verseEnd && r.verseEnd !== r.verseStart ? `-${r.verseEnd}` : ""}
+              </button>
+            ))}
+          </p>
+        ))}
+        {s.partial && <p className="text-muted-foreground italic">{s.partial}</p>}
+      </div>
+
+      {s.lines.length > 0 && (
+        <div className="flex justify-end border-t border-border/50 px-3 py-1.5">
+          <button type="button" onClick={() => l.clear()} className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">
+            <Trash2Icon className="size-3" /> Clear
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

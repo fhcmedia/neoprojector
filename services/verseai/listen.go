@@ -1,0 +1,324 @@
+package verseai
+
+// Live listening: whisper.cpp's server runs in the background with the
+// downloaded speech model; the app sends it short stretches of the
+// sermon audio (16 kHz mono, cut at the preacher's pauses) and gets the
+// words back. It only starts when someone presses Start listening, runs
+// below normal priority so projection always wins, and stops with the app.
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+type listener struct {
+	mu    sync.Mutex
+	cmd   *exec.Cmd
+	url   string
+	model Model
+	small bool // base-size models do worse with a prompt: they skip the start of the audio
+	done  chan struct{}
+	logs  *tailBuffer
+}
+
+// ListenInfo is what Start listening reports back.
+type ListenInfo struct {
+	Running bool   `json:"running"`
+	Model   string `json:"model"`
+	ModelID string `json:"modelId"`
+	Threads int    `json:"threads"`
+}
+
+// speechModel: the one asked for if it's installed; otherwise small first (whisper.cpp
+// on Windows runs on the processor, where small answers in well under a second and
+// turbo takes a few), then turbo, then base.
+func (s *Service) speechModel(id string) (Model, error) {
+	order := []string{id, "whisper-small", "whisper-turbo", "whisper-base"}
+	for _, id := range order {
+		if m, ok := modelByID(id); ok && installed(m) {
+			return m, nil
+		}
+	}
+	return Model{}, errors.New("download a speech model first (Settings › AI Verse Finder)")
+}
+
+// engineExe finds an executable inside an unzipped engine (whisper.cpp keeps them in Release/).
+func engineExe(engineID, name string) (string, error) {
+	m, _ := modelByID(engineID)
+	if !installed(m) {
+		return "", fmt.Errorf("download %s first (Settings › AI Verse Finder)", m.Name)
+	}
+	dir, err := target(m)
+	if err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	found := ""
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.EqualFold(d.Name(), name) {
+			found = p
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if found == "" {
+		return "", fmt.Errorf("%s is missing from %s; remove it and download it again", name, m.Name)
+	}
+	return found, nil
+}
+
+// StartListening starts the speech engine with a speech model ("" = the
+// fastest good one installed) and waits until it has loaded. Only the Start
+// listening button calls it.
+func (s *Service) StartListening(modelID string) (ListenInfo, error) {
+	if !s.Hardware().Supported {
+		return ListenInfo{}, errors.New("the AI Verse Finder is available on Windows only")
+	}
+	model, err := s.speechModel(modelID)
+	if err != nil {
+		return ListenInfo{}, err
+	}
+	exe, err := engineExe("engine-whisper-cpu", "whisper-server")
+	if err != nil {
+		return ListenInfo{}, err
+	}
+	modelPath, err := target(model)
+	if err != nil {
+		return ListenInfo{}, err
+	}
+	return s.startServer(exe, modelPath, model)
+}
+
+func listenThreads(cores int) int {
+	// half the threads, at most 8: whisper gains little past that, and projection keeps the rest
+	t := cores / 2
+	if t > 8 {
+		t = 8
+	}
+	if t < 2 {
+		t = 2
+	}
+	return t
+}
+
+func (s *Service) startServer(exe, modelPath string, model Model) (ListenInfo, error) {
+	s.lmu.Lock()
+	defer s.lmu.Unlock()
+	threads := listenThreads(s.Hardware().Cores)
+	if l := s.listen; l != nil {
+		select {
+		case <-l.done: // it died: start again below
+		default:
+			if l.model.ID == model.ID {
+				return ListenInfo{Running: true, Model: l.model.Name, ModelID: l.model.ID, Threads: threads}, nil
+			}
+			// another model was picked: swap
+			l.cmd.Process.Kill()
+			<-l.done
+			s.listen = nil
+		}
+	}
+	port, err := freePort()
+	if err != nil {
+		return ListenInfo{}, err
+	}
+	cmd := exec.Command(exe, "-m", modelPath, "-t", fmt.Sprint(threads), "--host", "127.0.0.1", "--port", fmt.Sprint(port), "-nt")
+	cmd.Dir = filepath.Dir(exe)
+	logs := &tailBuffer{max: 8 << 10}
+	cmd.Stdout, cmd.Stderr = logs, logs
+	background(cmd)
+	if err := cmd.Start(); err != nil {
+		return ListenInfo{}, fmt.Errorf("couldn't start speech recognition: %w", err)
+	}
+	lowerPriority(cmd)
+	l := &listener{cmd: cmd, url: fmt.Sprintf("http://127.0.0.1:%d", port), model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: logs}
+	go func() { cmd.Wait(); close(l.done) }()
+	// loading a model takes a few seconds (turbo: ~2 s from an SSD)
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		select {
+		case <-l.done:
+			return ListenInfo{}, fmt.Errorf("speech recognition stopped while loading: %s", l.logs.last())
+		default:
+		}
+		if r, err := http.Get(l.url + "/"); err == nil {
+			r.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			cmd.Process.Kill()
+			return ListenInfo{}, errors.New("speech recognition took too long to start")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.listen = l
+	return ListenInfo{Running: true, Model: model.Name, ModelID: model.ID, Threads: threads}, nil
+}
+
+// StopListening stops the speech engine and frees its memory.
+func (s *Service) StopListening() {
+	s.lmu.Lock()
+	l := s.listen
+	s.listen = nil
+	s.lmu.Unlock()
+	if l != nil && l.cmd.Process != nil {
+		l.cmd.Process.Kill()
+		<-l.done
+	}
+}
+
+// ServiceShutdown: never leave the speech engine running after the app closes.
+func (s *Service) ServiceShutdown() error {
+	s.StopListening()
+	return nil
+}
+
+// TranscribeOptions tune one request.
+type TranscribeOptions struct {
+	Language string `json:"language"` // "ru", "en" or "auto"
+	Prompt   string `json:"prompt"`   // the words just before, so names and references stay consistent
+}
+
+// Transcribe turns audio into text. pcm is base64 of 16-bit little-endian
+// mono samples at 16 kHz (at most 30 seconds).
+func (s *Service) Transcribe(pcm string, opts TranscribeOptions) (string, error) {
+	s.lmu.Lock()
+	l := s.listen
+	s.lmu.Unlock()
+	if l == nil {
+		return "", errors.New("listening is off")
+	}
+	select {
+	case <-l.done:
+		return "", fmt.Errorf("speech recognition stopped: %s", l.logs.last())
+	default:
+	}
+	raw, err := base64.StdEncoding.DecodeString(pcm)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > 30*16000*2 {
+		raw = raw[len(raw)-30*16000*2:]
+	}
+	if l.small {
+		opts.Prompt = ""
+	}
+	return transcribe(l.url, raw, opts)
+}
+
+func transcribe(base string, pcm []byte, opts TranscribeOptions) (string, error) {
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	fw, _ := w.CreateFormFile("file", "audio.wav")
+	fw.Write(wavHeader(len(pcm)))
+	fw.Write(pcm)
+	lang := opts.Language
+	if lang == "" {
+		lang = "auto"
+	}
+	for k, v := range map[string]string{
+		"response_format": "json",
+		"temperature":     "0",
+		"temperature_inc": "0", // no slow retries at higher temperatures: the next stretch is already waiting
+		"language":        lang,
+		"no_timestamps":   "true",
+		"suppress_nst":    "true", // no "[music]" / "(applause)"
+	} {
+		w.WriteField(k, v)
+	}
+	if p := strings.TrimSpace(opts.Prompt); p != "" {
+		w.WriteField("prompt", p)
+	}
+	w.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/inference", &body)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("speech recognition said %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	var out struct {
+		Text  string `json:"text"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return "", err
+	}
+	if out.Error != "" {
+		return "", errors.New(out.Error)
+	}
+	return strings.Join(strings.Fields(out.Text), " "), nil
+}
+
+func wavHeader(n int) []byte {
+	h := new(bytes.Buffer)
+	h.WriteString("RIFF")
+	binary.Write(h, binary.LittleEndian, uint32(36+n))
+	h.WriteString("WAVEfmt ")
+	for _, v := range []any{uint32(16), uint16(1), uint16(1), uint32(16000), uint32(32000), uint16(2), uint16(16)} {
+		binary.Write(h, binary.LittleEndian, v)
+	}
+	h.WriteString("data")
+	binary.Write(h, binary.LittleEndian, uint32(n))
+	return h.Bytes()
+}
+
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// tailBuffer keeps the end of the engine's output, for error messages.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		t.buf = t.buf[len(t.buf)-t.max:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) last() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(t.buf)), "\n")
+	if len(lines) == 0 || lines[0] == "" {
+		return "no details"
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
+}

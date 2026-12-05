@@ -1,0 +1,50 @@
+package verseai
+
+import (
+	"encoding/binary"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestListenThreads(t *testing.T) {
+	for cores, want := range map[int]int{24: 8, 12: 6, 4: 2, 2: 2} {
+		if got := listenThreads(cores); got != want {
+			t.Errorf("listenThreads(%d) = %d, want %d", cores, got, want)
+		}
+	}
+}
+
+func TestWavHeader(t *testing.T) {
+	h := wavHeader(32000)
+	if len(h) != 44 || string(h[:4]) != "RIFF" || string(h[36:40]) != "data" || binary.LittleEndian.Uint32(h[24:]) != 16000 || binary.LittleEndian.Uint32(h[40:]) != 32000 {
+		t.Fatalf("bad header % x", h)
+	}
+}
+
+// WHISPER_SERVER=path/to/whisper-server WHISPER_MODEL=path/to/ggml-small.bin WHISPER_WAV=16k-mono.wav go test -run Live
+func TestLiveTranscribe(t *testing.T) {
+	exe, model, wav := os.Getenv("WHISPER_SERVER"), os.Getenv("WHISPER_MODEL"), os.Getenv("WHISPER_WAV")
+	if exe == "" {
+		t.Skip("set WHISPER_SERVER, WHISPER_MODEL and WHISPER_WAV to run")
+	}
+	s := New()
+	s.hw = &Hardware{Cores: 8}
+	info, err := s.startServer(exe, model, Model{ID: "whisper-small", Name: "Whisper small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.StopListening()
+	if !info.Running || info.Threads != 4 {
+		t.Fatalf("info %+v", info)
+	}
+	b, _ := os.ReadFile(wav)
+	text, err := transcribe(s.listen.url, b[44:], TranscribeOptions{Language: "ru", Prompt: "Евангелие от Иоанна 3:16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(text)
+	if !strings.Contains(text, "Иоанна") {
+		t.Fatalf("got %q", text)
+	}
+}
