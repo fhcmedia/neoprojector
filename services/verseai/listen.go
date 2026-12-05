@@ -188,8 +188,9 @@ func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
 	cores := s.Hardware().Cores
 	t := listenThreads(cores)
 	l := &listener{model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: &tailBuffer{max: 8 << 10}, cli: cli, modelPath: modelPath, threads: t}
-	// two models: small drafts the words instantly, the chosen one writes the accurate line
-	if model.ID == "whisper-turbo" && cores >= 8 {
+	// two runs at once: small drafts the words every second (grey), the chosen model
+	// writes the accurate line; with small chosen, a second small run drafts
+	if model.ID != "whisper-base" && cores >= 8 {
 		if m, ok := modelByID("whisper-small"); ok && installed(m) {
 			if p, err := target(m); err == nil {
 				// split the physical cores (half the logical ones) instead of oversubscribing:

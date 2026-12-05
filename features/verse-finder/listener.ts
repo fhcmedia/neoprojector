@@ -42,10 +42,12 @@ const RATE = 16000
 const FRAME = 2048 // 128 ms at 16 kHz
 const FRAME_MS = (FRAME / RATE) * 1000
 const PREROLL = 3 // frames kept before speech starts
-const END_SILENCE = 5 // ~640 ms of quiet ends a stretch
-const SOFT_MAX = Math.round(8000 / FRAME_MS) // after 8 s, cut at the next dip
-const HARD_MAX = Math.round(14000 / FRAME_MS)
-const PARTIAL_EVERY = 1100 // ms
+// short stretches: a line can't show before its stretch ends, so a preacher who
+// never pauses waited 8-14 s per line; the prompt carries the context across cuts
+const END_SILENCE = 4 // ~510 ms of quiet ends a stretch
+const SOFT_MAX = Math.round(4000 / FRAME_MS) // after 4 s, cut at the next dip
+const HARD_MAX = Math.round(7000 / FRAME_MS)
+const PARTIAL_EVERY = 900 // ms
 const MAX_LINES = 400
 const CATCHUP_MAX = 25 * RATE // merge queued phrases up to 25 s into one run
 
