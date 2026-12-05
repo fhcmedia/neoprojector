@@ -122,6 +122,14 @@ func (s *Service) RunEngine(name string, args []string) string {
 	if len(args) > 0 && strings.HasPrefix(args[0], "@") { // "@whisper-vulkan" picks the engine folder
 		dir, args = args[0][1:], args[1:]
 	}
+	var env []string
+	for len(args) > 0 && strings.HasPrefix(args[0], "%") { // "%GGML_VK_VISIBLE_DEVICES=0": Vulkan settings only
+		kv := args[0][1:]
+		if !vkEnv.MatchString(kv) {
+			return fmt.Sprintf("only VK_* and GGML_VK_* settings: %q", kv)
+		}
+		env, args = append(env, kv), args[1:]
+	}
 	for _, id := range []string{"engine-whisper-vulkan", "engine-whisper-cpu", "engine-llama-vulkan", "engine-llama-cpu"} {
 		m, _ := modelByID(id)
 		if dir != "" && m.File != dir {
@@ -138,6 +146,9 @@ func (s *Service) RunEngine(name string, args []string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Dir = filepath.Dir(exe)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -167,6 +178,8 @@ func SaveSample(name string, data []byte) (string, error) {
 	}
 	return p, os.WriteFile(p, data, 0o644)
 }
+
+var vkEnv = regexp.MustCompile(`^(VK|GGML_VK)_[A-Z0-9_]+=[A-Za-z0-9_,~.:-]*$`)
 
 var engineDir = regexp.MustCompile(`^whisper-[a-z0-9.-]+$`)
 

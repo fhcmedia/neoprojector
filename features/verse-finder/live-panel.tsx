@@ -26,11 +26,11 @@ function listener(): Listener {
   const l = setListenerEngine({
       start: async (id) => {
         const r = await VerseAI.StartListening(id)
-        return { model: r.model, modelId: r.modelId, mode: r.mode, gpu: r.gpu }
+        return { model: r.model, modelId: r.modelId, mode: r.mode, gpu: r.gpu, draft: r.draft }
       },
       installed: async () => ((await VerseAI.Models()) as unknown as ModelStatus[]).filter((m) => m.kind === "speech" && m.installed).map((m) => m.id),
       stop: () => VerseAI.StopListening(),
-      transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, opts),
+      transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, { ...opts, draft: !!opts.draft }),
     })
   // stream to the developer's dashboard over the developer connection (dropped when not connected)
   let last = ""

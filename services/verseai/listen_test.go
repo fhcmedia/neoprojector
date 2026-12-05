@@ -73,3 +73,24 @@ func TestCLITranscribe(t *testing.T) {
 	}
 	s.StopListening()
 }
+
+func TestDedupe(t *testing.T) {
+	for in, want := range map[string]string{
+		"Откроем Евангелие от Иоанна. Ибо так возлюбил Бог мир. Ибо так возлюбил Бог мир. Ибо так возлюбил Бог мир.": "Откроем Евангелие от Иоанна. Ибо так возлюбил Бог мир.",
+		"Аминь. Аминь! Слава Богу":         "Аминь. Аминь! Слава Богу",
+		"John 3:16 says, for God so loved": "John 3:16 says, for God so loved",
+		"":                                 "",
+	} {
+		if got := dedupe(in); got != want {
+			t.Errorf("dedupe(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestAudioCtx(t *testing.T) {
+	for sec, want := range map[int]int{1: 700, 6: 700, 10: 800, 30: 1500} {
+		if got := audioCtx(sec * 32000); got != want {
+			t.Errorf("audioCtx(%ds) = %d, want %d", sec, got, want)
+		}
+	}
+}

@@ -140,6 +140,11 @@ export class ListenInfo {
     "mode": string;
     "gpu": boolean;
 
+    /**
+     * Draft: a second, small model gives the live preview while this one writes the lines
+     */
+    "draft": boolean;
+
     /** Creates a new ListenInfo instance. */
     constructor($$source: Partial<ListenInfo> = {}) {
         if (!("running" in $$source)) {
@@ -159,6 +164,9 @@ export class ListenInfo {
         }
         if (!("gpu" in $$source)) {
             this["gpu"] = false;
+        }
+        if (!("draft" in $$source)) {
+            this["draft"] = false;
         }
 
         Object.assign(this, $$source);
@@ -337,6 +345,12 @@ export class TranscribeOptions {
      */
     "prompt": string;
 
+    /**
+     * Draft: a quick rough version from the small model (the grey live text) while
+     * the accurate model works; same as a normal run when there's no draft model
+     */
+    "draft": boolean;
+
     /** Creates a new TranscribeOptions instance. */
     constructor($$source: Partial<TranscribeOptions> = {}) {
         if (!("language" in $$source)) {
@@ -344,6 +358,9 @@ export class TranscribeOptions {
         }
         if (!("prompt" in $$source)) {
             this["prompt"] = "";
+        }
+        if (!("draft" in $$source)) {
+            this["draft"] = false;
         }
 
         Object.assign(this, $$source);

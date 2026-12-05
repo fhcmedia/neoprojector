@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
 import { Listener } from "./listener"
 
+const store = new Map<string, string>()
+vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) })
+
 function make() {
   const start = vi.fn(async (id: string) => ({ model: id, modelId: id, mode: "server", gpu: false }))
   const l = new Listener({ start, stop: async () => {}, transcribe: async () => "" })
@@ -41,5 +44,26 @@ describe("auto speed", () => {
     p.rung = 2
     for (let i = 0; i < 6; i++) await p.tune(9000, p.gen)
     expect(start).not.toHaveBeenCalled()
+  })
+})
+
+describe("two models", () => {
+  it("shows the small model's draft, then the accurate line replaces it", async () => {
+    let finish: (t: string) => void = () => {}
+    const transcribe = vi.fn((_pcm: string, o: { draft?: boolean }) =>
+      o.draft ? Promise.resolve("draft words") : new Promise<string>((ok) => (finish = ok)),
+    )
+    const l = new Listener({ start: async () => ({ model: "x" }), stop: async () => {}, transcribe })
+    const p = l as unknown as { draft: boolean; previews: boolean; finals: Float32Array[]; pump: () => Promise<void>; partial: () => Promise<void> }
+    p.draft = p.previews = true
+    p.finals.push(new Float32Array(16000))
+    const pumping = p.pump()
+    await p.partial()
+    expect(l.state.partial).toBe("draft words") // grey text while the accurate model works
+    finish("Откроем Евангелие от Иоанна, 3 глава, 16 стих.")
+    await pumping
+    expect(l.state.lines.at(-1)?.text).toContain("Иоанна")
+    expect(l.state.partial).toBe("")
+    expect(transcribe.mock.calls.filter((c) => c[1].draft).length).toBe(1)
   })
 })

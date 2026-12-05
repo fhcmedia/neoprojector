@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -41,6 +42,11 @@ type listener struct {
 	threads   int
 	cliMu     sync.Mutex
 	fallback  string // processor whisper-cli, used if the graphics-card one fails
+	// second model for quick drafts (whisper-small next to turbo), run in parallel
+	draftModel   string
+	draftThreads int
+	draftMu      sync.Mutex
+	exeMu        sync.Mutex // guards cli and fallback
 }
 
 var errCrashed = errors.New("speech server crashed")
@@ -54,11 +60,16 @@ type ListenInfo struct {
 	// Mode is "server" (fast, stays loaded) or "cli" (one run per phrase; no live preview)
 	Mode string `json:"mode"`
 	GPU  bool   `json:"gpu"`
+	// Draft: a second, small model gives the live preview while this one writes the lines
+	Draft bool `json:"draft"`
 }
 
 // whisperEngine: the graphics-card build when it's downloaded, else the processor build.
+// gpuFailed: the graphics-card build crashed this session; stay on the processor until restart.
+var gpuFailed atomic.Bool
+
 func whisperEngine() (id string, gpu bool) {
-	if m, ok := modelByID("engine-whisper-vulkan"); ok && installed(m) {
+	if m, ok := modelByID("engine-whisper-vulkan"); ok && installed(m) && !gpuFailed.Load() {
 		return m.ID, true
 	}
 	return "engine-whisper-cpu", false
@@ -135,7 +146,9 @@ func (s *Service) StartListening(modelID string) (ListenInfo, error) {
 		if gpu { // if the graphics-card build fails on a phrase, the processor build takes over
 			if c, e := engineExe("engine-whisper-cpu", "whisper-cli"); e == nil {
 				s.lmu.Lock()
+				s.listen.exeMu.Lock()
 				s.listen.fallback = c
+				s.listen.exeMu.Unlock()
 				s.lmu.Unlock()
 			}
 		}
@@ -147,9 +160,19 @@ func (s *Service) StartListening(modelID string) (ListenInfo, error) {
 func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
-	t := listenThreads(s.Hardware().Cores)
-	s.listen = &listener{model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: &tailBuffer{max: 8 << 10}, cli: cli, modelPath: modelPath, threads: t}
-	return ListenInfo{Running: true, Model: model.Name, ModelID: model.ID, Threads: t, Mode: "cli"}
+	cores := s.Hardware().Cores
+	t := listenThreads(cores)
+	l := &listener{model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: &tailBuffer{max: 8 << 10}, cli: cli, modelPath: modelPath, threads: t}
+	// two models: small drafts the words instantly, the chosen one writes the accurate line
+	if model.ID == "whisper-turbo" && cores >= 8 {
+		if m, ok := modelByID("whisper-small"); ok && installed(m) {
+			if p, err := target(m); err == nil {
+				l.draftModel, l.draftThreads = p, max(2, cores/4)
+			}
+		}
+	}
+	s.listen = l
+	return ListenInfo{Running: true, Model: model.Name, ModelID: model.ID, Threads: t, Mode: "cli", Draft: l.draftModel != ""}
 }
 
 func listenThreads(cores int) int {
@@ -242,6 +265,9 @@ func (s *Service) ServiceShutdown() error {
 type TranscribeOptions struct {
 	Language string `json:"language"` // "ru", "en" or "auto"
 	Prompt   string `json:"prompt"`   // the words just before, so names and references stay consistent
+	// Draft: a quick rough version from the small model (the grey live text) while
+	// the accurate model works; same as a normal run when there's no draft model
+	Draft bool `json:"draft"`
 }
 
 // Transcribe turns audio into text. pcm is base64 of 16-bit little-endian

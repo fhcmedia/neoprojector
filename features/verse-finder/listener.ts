@@ -29,11 +29,11 @@ export type ListenState = {
 }
 
 export type Transcriber = {
-  start: (modelId: string) => Promise<{ model: string; modelId?: string; mode?: string; gpu?: boolean }>
+  start: (modelId: string) => Promise<{ model: string; modelId?: string; mode?: string; gpu?: boolean; draft?: boolean }>
   /** installed speech model ids (for Auto speed) */
   installed?: () => Promise<string[]>
   stop: () => Promise<void>
-  transcribe: (pcmBase64: string, opts: { language: string; prompt: string }) => Promise<string>
+  transcribe: (pcmBase64: string, opts: { language: string; prompt: string; draft?: boolean }) => Promise<string>
 }
 
 const RATE = 16000
@@ -113,6 +113,9 @@ export class Listener {
   private finalBusy = false
   private gen = 0 // bumps on stop so late answers are dropped
   private previews = true
+  private draft = false // a second, small model drafts the grey text in parallel
+  private inflight: Float32Array | null = null // the phrase the accurate model is on
+  private finalsDone = 0
   private auto = false
   private ladder: string[] = []
   private rung = 0
@@ -154,8 +157,10 @@ export class Listener {
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || ""))
       const { mode, gpu } = r
       this.hw = { mode: mode || "", gpu: !!gpu, model: r.model }
-      // one whisper-cli run per phrase: no preview runs, they'd queue up behind the real ones
-      this.previews = mode !== "cli"
+      // one whisper-cli run per phrase: no preview runs, they'd queue up behind the real ones,
+      // unless a second (small) model drafts them alongside
+      this.draft = !!r.draft
+      this.previews = mode !== "cli" || this.draft
       if (gen !== this.gen) {
         stream.getTracks().forEach((t) => t.stop())
         return
@@ -212,6 +217,7 @@ export class Listener {
     this.pre = []
     this.seg = []
     this.finals = []
+    this.inflight = null
     this.partialBusy = this.finalBusy = false
     this.engine.stop().catch(() => {})
   }
@@ -250,6 +256,7 @@ export class Listener {
         this.seg = []
         this.quiet = 0
         this.pump()
+        if (this.draft) this.partial() // draft the finished phrase right away
       } else if (this.quiet >= END_SILENCE && n <= 8) {
         this.seg = [] // a cough or a click
       } else if (performance.now() - this.lastPartial > PARTIAL_EVERY && n > 6) {
@@ -267,6 +274,7 @@ export class Listener {
   }
 
   private async partial() {
+    if (this.draft) return this.draftPartial()
     // finals first: never let a partial delay a finished sentence
     // previews only when recognition is quick: on a slow engine they'd hold up the real lines
     if (!this.previews || (this.state.latency ?? 0) > 1500 || this.partialBusy || this.finalBusy || this.finals.length) return
@@ -282,9 +290,30 @@ export class Listener {
     }
   }
 
+  /** Two models: the small one drafts everything not yet written by the accurate one. */
+  private async draftPartial() {
+    if (this.partialBusy) return
+    const parts = [...(this.inflight ? [this.inflight] : []), ...this.finals, ...this.seg]
+    if (!parts.length) return
+    let audio = concat(parts)
+    if (audio.length > CATCHUP_MAX) audio = audio.subarray(audio.length - CATCHUP_MAX)
+    this.partialBusy = true
+    const gen = this.gen
+    const done = this.finalsDone
+    try {
+      const text = await this.engine.transcribe(toBase64(audio), { language: getLanguage(), prompt: this.prompt(), draft: true })
+      // a line landed meanwhile: this draft repeats it, the next one won't
+      if (gen === this.gen && done === this.finalsDone && !isJunk(text)) this.set({ partial: text })
+    } catch {
+      // the final will report errors
+    } finally {
+      this.partialBusy = false
+    }
+  }
+
   private label(note = "") {
     const { model, gpu, mode } = this.hw
-    return `${model}${gpu ? " · graphics card" : " · processor"}${mode === "cli" ? " · no live preview" : ""}${this.auto ? " · auto speed" : ""}${note ? ` · ${note}` : ""}`
+    return `${model}${this.draft ? " + Whisper small for live text" : ""}${gpu ? " · graphics card" : " · processor"}${mode === "cli" && !this.draft ? " · no live preview" : ""}${this.auto ? " · auto speed" : ""}${note ? ` · ${note}` : ""}`
   }
 
   /** Auto speed: after each phrase, decide whether to switch model. */
@@ -317,7 +346,8 @@ export class Listener {
       if (gen !== this.gen) return
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || this.ladder[to]))
       this.hw = { mode: r.mode || "", gpu: !!r.gpu, model: r.model }
-      this.previews = r.mode !== "cli"
+      this.draft = !!r.draft
+      this.previews = r.mode !== "cli" || this.draft
       this.set({ model: this.label(note), latency: undefined })
     } catch {
       // keep the current model
@@ -333,14 +363,18 @@ export class Listener {
       let audio = this.finals.shift()!
       // behind? merge what's waiting into one run: one model pass instead of several
       while (this.finals.length && audio.length + this.finals[0].length <= CATCHUP_MAX) audio = concat([audio, this.finals.shift()!])
+      this.inflight = audio
       try {
         const t0 = performance.now()
         const text = (await this.engine.transcribe(toBase64(audio), { language: getLanguage(), prompt: this.prompt() })).trim()
         if (gen !== this.gen) return
         const ms = performance.now() - t0
         this.set({ latency: this.state.latency ? this.state.latency * 0.6 + ms * 0.4 : ms })
+        this.inflight = null
+        this.finalsDone++
         if (text && !isJunk(text)) this.addLine(text)
-        if (!this.seg.length) this.set({ partial: "" })
+        if (this.draft && (this.seg.length || this.finals.length)) this.partial() // redraft what's still unwritten
+        else if (!this.seg.length && !this.finals.length) this.set({ partial: "" })
         await this.tune(ms, gen)
         if (gen !== this.gen) return
       } catch (e) {
