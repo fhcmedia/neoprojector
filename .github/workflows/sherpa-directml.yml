@@ -1,0 +1,50 @@
+name: Speech engine sherpa-onnx (Windows, DirectML)
+
+# Builds sherpa-onnx for Windows with ONNX Runtime's DirectML provider: speech
+# models on any DirectX 12 graphics card, without Vulkan (whose AMD driver
+# crashes on the church PC). Publishes a zip on a release in this repo.
+# Trigger: push a tag "sherpa-dml-<sherpa-onnx tag>", e.g. sherpa-dml-v2.0.3.
+on:
+  push:
+    tags: ["sherpa-dml-*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - id: ver
+        shell: bash
+        run: echo "tag=${GITHUB_REF_NAME#sherpa-dml-}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: k2-fsa/sherpa-onnx
+          ref: ${{ steps.ver.outputs.tag }}
+      - name: Build
+        shell: bash
+        run: |
+          cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+            -DSHERPA_ONNX_ENABLE_DIRECTML=ON -DSHERPA_ONNX_ENABLE_TTS=OFF \
+            -DSHERPA_ONNX_ENABLE_PYTHON=OFF -DSHERPA_ONNX_ENABLE_TESTS=OFF \
+            -DSHERPA_ONNX_ENABLE_CHECK=OFF -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF \
+            -DSHERPA_ONNX_ENABLE_WEBSOCKET=ON -DSHERPA_ONNX_BUILD_C_API_EXAMPLES=OFF
+          cmake --build build --config Release -j 4 --target sherpa-onnx-offline sherpa-onnx-offline-websocket-server
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p out/bin
+          find build -name "*.exe" -path "*Release*" -exec cp {} out/bin/ \;
+          find build -name "*.dll" -exec cp {} out/bin/ \;
+          ls -la out/bin
+          printf "sherpa-onnx ${{ steps.ver.outputs.tag }} (Apache-2.0) built with ONNX Runtime DirectML (MIT).\n" > out/NOTICE.txt
+          cd out && 7z a ../sherpa-onnx-dml-${{ steps.ver.outputs.tag }}-win-x64.zip . > /dev/null
+          cd .. && sha256sum sherpa-onnx-dml-*.zip && stat -c '%s' sherpa-onnx-dml-*.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Speech engine sherpa-onnx ${{ steps.ver.outputs.tag }} (Windows, DirectML)
+          prerelease: true
+          files: sherpa-onnx-dml-*.zip
+          body: sherpa-onnx ${{ steps.ver.outputs.tag }} with ONNX Runtime DirectML, for the AI Verse Finder.
