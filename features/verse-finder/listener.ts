@@ -29,7 +29,9 @@ export type ListenState = {
 }
 
 export type Transcriber = {
-  start: (modelId: string) => Promise<{ model: string; mode?: string; gpu?: boolean }>
+  start: (modelId: string) => Promise<{ model: string; modelId?: string; mode?: string; gpu?: boolean }>
+  /** installed speech model ids (for Auto speed) */
+  installed?: () => Promise<string[]>
   stop: () => Promise<void>
   transcribe: (pcmBase64: string, opts: { language: string; prompt: string }) => Promise<string>
 }
@@ -43,6 +45,15 @@ const SOFT_MAX = Math.round(8000 / FRAME_MS) // after 8 s, cut at the next dip
 const HARD_MAX = Math.round(14000 / FRAME_MS)
 const PARTIAL_EVERY = 1100 // ms
 const MAX_LINES = 400
+const CATCHUP_MAX = 25 * RATE // merge queued phrases up to 25 s into one run
+
+// Auto speed: most accurate first; step down when it can't keep up, climb back when it's fast
+export const LADDER = ["whisper-turbo", "whisper-small", "whisper-base"]
+const LAG_MS = 3000 // a phrase slower than this (or a backlog) counts as lagging
+const FAST_MS = 900
+const LAGS_TO_DROP = 2
+const FASTS_TO_CLIMB = 15
+const CLIMB_LOCK_MS = 5 * 60_000 // after dropping, stay down at least this long
 
 // things whisper "hears" in silence or music
 const JUNK = [
@@ -102,6 +113,13 @@ export class Listener {
   private finalBusy = false
   private gen = 0 // bumps on stop so late answers are dropped
   private previews = true
+  private auto = false
+  private ladder: string[] = []
+  private rung = 0
+  private lags = 0
+  private fasts = 0
+  private climbAfter = 0
+  private hw = { mode: "", gpu: false, model: "" }
 
   constructor(private engine: Transcriber) {}
 
@@ -124,7 +142,18 @@ export class Listener {
       const dev = saved && (devs.find((d) => d.deviceId === saved.deviceId) || devs.find((d) => d.label === saved.label))
       // open the microphone first: it fails fast, the model takes seconds
       const stream = await openInput(dev ? dev.deviceId : undefined)
-      const { model, mode, gpu } = await this.engine.start(getSpeechModel())
+      const pref = getSpeechModel()
+      this.auto = !pref || pref === "auto"
+      this.lags = this.fasts = this.climbAfter = 0
+      this.ladder = []
+      if (this.auto && this.engine.installed) {
+        const have = await this.engine.installed().catch(() => [] as string[])
+        this.ladder = LADDER.filter((id) => have.includes(id))
+      }
+      const r = await this.engine.start(this.auto ? this.ladder[0] || "" : pref)
+      this.rung = Math.max(0, this.ladder.indexOf(r.modelId || ""))
+      const { mode, gpu } = r
+      this.hw = { mode: mode || "", gpu: !!gpu, model: r.model }
       // one whisper-cli run per phrase: no preview runs, they'd queue up behind the real ones
       this.previews = mode !== "cli"
       if (gen !== this.gen) {
@@ -153,7 +182,7 @@ export class Listener {
       }
       this.set({
         status: "listening",
-        model: `${model}${gpu ? " · graphics card" : " · processor"}${mode === "cli" ? " · no live preview" : ""}`,
+        model: this.label(),
         input: track?.label || dev?.label || "Default input",
         inputMissing: !!saved && !dev,
       })
@@ -239,7 +268,8 @@ export class Listener {
 
   private async partial() {
     // finals first: never let a partial delay a finished sentence
-    if (!this.previews || this.partialBusy || this.finalBusy || this.finals.length) return
+    // previews only when recognition is quick: on a slow engine they'd hold up the real lines
+    if (!this.previews || (this.state.latency ?? 0) > 1500 || this.partialBusy || this.finalBusy || this.finals.length) return
     this.partialBusy = true
     const gen = this.gen
     try {
@@ -252,13 +282,57 @@ export class Listener {
     }
   }
 
+  private label(note = "") {
+    const { model, gpu, mode } = this.hw
+    return `${model}${gpu ? " · graphics card" : " · processor"}${mode === "cli" ? " · no live preview" : ""}${this.auto ? " · auto speed" : ""}${note ? ` · ${note}` : ""}`
+  }
+
+  /** Auto speed: after each phrase, decide whether to switch model. */
+  private async tune(ms: number, gen: number) {
+    if (!this.auto || this.ladder.length < 2) return
+    const backlog = this.finals.length
+    if (backlog >= 2 || ms > LAG_MS) {
+      this.lags++
+      this.fasts = 0
+    } else if (ms < FAST_MS && backlog === 0) {
+      this.fasts++
+      this.lags = 0
+    } else {
+      this.lags = 0
+    }
+    let to = -1
+    let note = ""
+    if (this.lags >= LAGS_TO_DROP && this.rung < this.ladder.length - 1) {
+      to = this.rung + 1
+      note = "switched to a faster model to keep up"
+      this.climbAfter = Date.now() + CLIMB_LOCK_MS
+    } else if (this.fasts >= FASTS_TO_CLIMB && this.rung > 0 && Date.now() > this.climbAfter) {
+      to = this.rung - 1
+      note = "fast enough: switched to a more accurate model"
+    }
+    if (to < 0) return
+    this.lags = this.fasts = 0
+    try {
+      const r = await this.engine.start(this.ladder[to])
+      if (gen !== this.gen) return
+      this.rung = Math.max(0, this.ladder.indexOf(r.modelId || this.ladder[to]))
+      this.hw = { mode: r.mode || "", gpu: !!r.gpu, model: r.model }
+      this.previews = r.mode !== "cli"
+      this.set({ model: this.label(note), latency: undefined })
+    } catch {
+      // keep the current model
+    }
+  }
+
   private async pump() {
     if (this.finalBusy) return
     this.finalBusy = true
     this.set({ busy: true })
     const gen = this.gen
     while (this.finals.length && gen === this.gen) {
-      const audio = this.finals.shift()!
+      let audio = this.finals.shift()!
+      // behind? merge what's waiting into one run: one model pass instead of several
+      while (this.finals.length && audio.length + this.finals[0].length <= CATCHUP_MAX) audio = concat([audio, this.finals.shift()!])
       try {
         const t0 = performance.now()
         const text = (await this.engine.transcribe(toBase64(audio), { language: getLanguage(), prompt: this.prompt() })).trim()
@@ -267,6 +341,8 @@ export class Listener {
         this.set({ latency: this.state.latency ? this.state.latency * 0.6 + ms * 0.4 : ms })
         if (text && !isJunk(text)) this.addLine(text)
         if (!this.seg.length) this.set({ partial: "" })
+        await this.tune(ms, gen)
+        if (gen !== this.gen) return
       } catch (e) {
         if (gen !== this.gen) return
         this.set({ status: "error", error: String((e as Error)?.message || e) })

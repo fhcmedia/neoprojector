@@ -63,7 +63,7 @@ func (l *listener) runCLI(cli string, pcm []byte, opts TranscribeOptions) (strin
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
-	lowerPriority(cmd)
+	// normal priority: it's live, and 12 of the PC's 24 threads still leave projection plenty
 	if err := cmd.Wait(); err != nil {
 		tail := strings.TrimSpace(errb.String())
 		if i := strings.LastIndex(tail, "\n"); i >= 0 {

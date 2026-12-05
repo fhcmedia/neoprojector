@@ -26,8 +26,9 @@ function listener(): Listener {
   const l = setListenerEngine({
       start: async (id) => {
         const r = await VerseAI.StartListening(id)
-        return { model: r.model, mode: r.mode, gpu: r.gpu }
+        return { model: r.model, modelId: r.modelId, mode: r.mode, gpu: r.gpu }
       },
+      installed: async () => ((await VerseAI.Models()) as unknown as ModelStatus[]).filter((m) => m.kind === "speech" && m.installed).map((m) => m.id),
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, opts),
     })
@@ -218,7 +219,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
               }}
               className="h-7 flex-1 rounded-md border border-border/50 bg-transparent px-1.5 text-[11px] text-foreground"
             >
-              <option value="">Automatic (fastest good one)</option>
+              <option value="">Auto speed (recommended): most accurate that keeps up</option>
               {speech.data!.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} · {m.id === "whisper-turbo" ? "most accurate, slower" : m.id === "whisper-small" ? "fast, accurate" : "fastest, misses words"}

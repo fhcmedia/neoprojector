@@ -195,7 +195,7 @@ func (s *Service) startServer(exe, modelPath string, model Model) (ListenInfo, e
 	if err := cmd.Start(); err != nil {
 		return ListenInfo{}, fmt.Errorf("couldn't start speech recognition: %w", err)
 	}
-	lowerPriority(cmd)
+	// normal priority: it's live, and 12 of the PC's 24 threads still leave projection plenty
 	l := &listener{cmd: cmd, url: fmt.Sprintf("http://127.0.0.1:%d", port), model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: logs}
 	go func() { cmd.Wait(); close(l.done) }()
 	// loading a model takes a few seconds (turbo: ~2 s from an SSD)
