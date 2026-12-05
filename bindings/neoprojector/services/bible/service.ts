@@ -13,15 +13,25 @@ import * as database$0 from "../../database/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+/**
+ * FindQuote returns the verses (at most 3, best first) that the words heard
+ * quote, in the given translation ("RST" for Russian, "KJV" for English).
+ */
+export function FindQuote(text: string, translation: string): $CancellablePromise<$models.QuoteMatch[]> {
+    return $Call.ByID(2629712223, text, translation).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 export function ListBibles(): $CancellablePromise<database$0.Bible[]> {
     return $Call.ByID(2144096765).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType3($result);
     });
 }
 
 export function ListBooks(): $CancellablePromise<database$0.BibleBook[]> {
     return $Call.ByID(1421696104).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -30,7 +40,7 @@ export function ListBooks(): $CancellablePromise<database$0.BibleBook[]> {
  */
 export function ListChapters(book: string): $CancellablePromise<number[]> {
     return $Call.ByID(54120124, book).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
@@ -39,7 +49,7 @@ export function ListChapters(book: string): $CancellablePromise<number[]> {
  */
 export function ListVerses(book: string, chapter: number): $CancellablePromise<$models.ChapterVerse[]> {
     return $Call.ByID(2139232792, book, chapter).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
@@ -50,7 +60,7 @@ export function ListVerses(book: string, chapter: number): $CancellablePromise<$
  */
 export function ListVersesIn(book: string, chapter: number, translation: string): $CancellablePromise<$models.ChapterVerse[]> {
     return $Call.ByID(4052356119, book, chapter, translation).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
@@ -71,15 +81,17 @@ export function ListVersesIn(book: string, chapter: number, translation: string)
  */
 export function ListVersesMapped(book: string, chapter: number, fromTranslation: string, toTranslation: string): $CancellablePromise<$models.ChapterVerse[]> {
     return $Call.ByID(845003, book, chapter, fromTranslation, toTranslation).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
 // Private type creation functions
-const $$createType0 = database$0.Bible.createFrom;
+const $$createType0 = $models.QuoteMatch.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = database$0.BibleBook.createFrom;
+const $$createType2 = database$0.Bible.createFrom;
 const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = $models.ChapterVerse.createFrom;
-const $$createType6 = $Create.Array($$createType5);
+const $$createType4 = database$0.BibleBook.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = $Create.Array($Create.Any);
+const $$createType7 = $models.ChapterVerse.createFrom;
+const $$createType8 = $Create.Array($$createType7);

@@ -11,7 +11,8 @@ import { refText, spotRefs, type SpottedRef } from "./spot-refs"
 // listening when the panel is closed.
 
 export type Line = { id: number; text: string; at: number; refs: SpottedRef[] }
-export type HeardRef = SpottedRef & { key: string; text: string; at: number; count: number }
+export type HeardRef = SpottedRef & { key: string; text: string; at: number; count: number; quoted?: boolean }
+export type QuoteMatch = { book: string; chapter: number; verse: number; text: string; score: number }
 export type ListenState = {
   status: "idle" | "starting" | "listening" | "error"
   error?: string
@@ -34,6 +35,8 @@ export type Transcriber = {
   start: (modelId: string) => Promise<{ model: string; modelId?: string; mode?: string; gpu?: boolean; draft?: boolean }>
   /** installed speech model ids (for Auto speed) */
   installed?: () => Promise<string[]>
+  /** verses the words heard quote (Bible text match) */
+  findQuote?: (text: string, translation: string) => Promise<QuoteMatch[]>
   stop: () => Promise<void>
   transcribe: (pcmBase64: string, opts: { language: string; prompt: string; draft?: boolean }) => Promise<string>
 }
@@ -75,6 +78,72 @@ const AUTO_KEY = "neoprojector.verseai.autoStart"
 export const getAutoStart = () => localStorage.getItem(AUTO_KEY) !== "0"
 export const setAutoStart = (on: boolean) => localStorage.setItem(AUTO_KEY, on ? "1" : "0")
 const MODEL_KEY = "neoprojector.verseai.speechModel"
+
+// ---------- smart features (Live sermon › Smart) ----------
+const flag = (key: string, def: boolean) => ({
+  get: () => (localStorage.getItem(key) ?? (def ? "1" : "0")) === "1",
+  set: (on: boolean) => localStorage.setItem(key, on ? "1" : "0"),
+})
+/** learn the preacher's names and words, and give them to the model as hints */
+export const smartLearning = flag("neoprojector.verseai.learn", true)
+/** find verses quoted without a reference */
+export const quoteFinding = flag("neoprojector.verseai.quotes", true)
+
+const WORDS_KEY = "neoprojector.verseai.wordsToKnow"
+/** names and words typed in by the operator (pastor, church, places) */
+export const getWordsToKnow = () => localStorage.getItem(WORDS_KEY) || ""
+export const setWordsToKnow = (s: string) => localStorage.setItem(WORDS_KEY, s)
+
+const LEARNED_KEY = "neoprojector.verseai.learned"
+type Learned = Record<string, number>
+export const getLearned = (): Learned => {
+  try {
+    return JSON.parse(localStorage.getItem(LEARNED_KEY) || "{}")
+  } catch {
+    return {}
+  }
+}
+export const forgetLearned = () => localStorage.removeItem(LEARNED_KEY)
+/** most heard learned words, best first */
+export const topLearned = (n: number) =>
+  Object.entries(getLearned())
+    .filter(([, c]) => c >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, n)
+    .map(([w]) => w)
+
+const COMMON = new Set(
+  "это этот эта эти который которые когда потому чтобы сегодня сказал сказали говорит говорил может можно нужно очень только всегда теперь здесь вместе потом тогда because people there their would should about which these those today really".split(" ")
+)
+/** words worth learning from a line: names (capitalised mid-sentence) and long words */
+export function learnableWords(text: string): string[] {
+  const words = text.split(/\s+/)
+  const out: string[] = []
+  words.forEach((raw, i) => {
+    const w = raw.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "")
+    if (w.length < 4 || COMMON.has(w.toLowerCase())) return
+    const prev = words[i - 1] || ""
+    const name = i > 0 && !/[.!?…]$/.test(prev) && /^\p{Lu}/u.test(w)
+    if (name || w.length >= 8) out.push(name ? w : w.toLowerCase())
+  })
+  return out
+}
+function learn(text: string) {
+  if (!smartLearning.get()) return
+  const m = getLearned()
+  for (const w of learnableWords(text)) m[w] = (m[w] || 0) + 1
+  // keep the 400 most heard
+  const keep = Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 400)
+  localStorage.setItem(LEARNED_KEY, JSON.stringify(Object.fromEntries(keep)))
+}
+
+/** Speed: accurate = turbo, fast = small, auto = most accurate that keeps up */
+export type Speed = "accurate" | "auto" | "fast"
+export const getSpeed = (): Speed => {
+  const m = getSpeechModel()
+  return m === "whisper-turbo" ? "accurate" : m === "whisper-small" || m === "whisper-base" ? "fast" : "auto"
+}
+export const setSpeed = (s: Speed) => setSpeechModel(s === "accurate" ? "whisper-turbo" : s === "fast" ? "whisper-small" : "")
 export const getSpeechModel = () => localStorage.getItem(MODEL_KEY) || ""
 export const setSpeechModel = (m: string) => localStorage.setItem(MODEL_KEY, m)
 
@@ -309,7 +378,11 @@ export class Listener {
       })
       .join(" ")
       .slice(-160)
-    return `${SEED[lang] || ""} ${recent}`.trim()
+    // smart: the names and words this church uses, so whisper spells them right
+    const known = getWordsToKnow().split(/[,\n]/).map((w) => w.trim()).filter(Boolean).slice(0, 20).join(", ")
+    const learned = smartLearning.get() ? topLearned(20).join(", ") : ""
+    const hints = [known, learned].filter(Boolean).join(", ").slice(0, 220)
+    return [SEED[lang] || "", hints ? `${hints}.` : "", recent].filter(Boolean).join(" ")
   }
 
   private async partial() {
@@ -476,6 +549,33 @@ export class Listener {
     refs.sort((a, b) => b.at - a.at)
     const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found }].slice(-MAX_LINES)
     this.set({ lines, refs: refs.slice(0, 30), partial: "" })
+    learn(text)
+    this.findQuotes(`${prev} ${text}`)
+  }
+
+  /** a verse read or quoted without its reference: match the words against the Bible text */
+  private async findQuotes(text: string) {
+    if (!quoteFinding.get() || !this.engine.findQuote) return
+    const lang = getLanguage()
+    const tr = lang === "en" ? "KJV" : "RST"
+    const gen = this.gen
+    try {
+      const found = await this.engine.findQuote(text, tr)
+      if (gen !== this.gen || !found.length) return
+      const best = found[0]
+      if (best.score < 0.2) return
+      const key = `${best.book} ${best.chapter}:${best.verse}`
+      const refs = [...this.state.refs]
+      const i = refs.findIndex((x) => x.key === key)
+      const now = Date.now()
+      const said = text.slice(-90).trim()
+      if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said, quoted: true })
+      else refs.push({ book: best.book, chapter: best.chapter, verseStart: best.verse, said, key, text: key, at: now, count: 1, quoted: true })
+      refs.sort((a, b) => b.at - a.at)
+      this.set({ refs: refs.slice(0, 30) })
+    } catch {
+      // no Bible text to match against: references by name still work
+    }
   }
 }
 

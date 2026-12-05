@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"sync"
 
 	"neoprojector/database"
 )
@@ -13,11 +14,15 @@ import (
 const defaultTranslation = "KJV"
 
 type Service struct {
-	q *database.Queries
+	q  *database.Queries
+	db *sql.DB
+
+	qmu    sync.Mutex
+	quotes map[string]*quoteIndex // by translation, built on first use
 }
 
 func New(db *sql.DB) *Service {
-	return &Service{q: database.New(db)}
+	return &Service{q: database.New(db), db: db, quotes: map[string]*quoteIndex{}}
 }
 
 func (*Service) ServiceName() string { return "bible" }

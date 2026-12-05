@@ -91,3 +91,24 @@ describe("parallel workers", () => {
     expect(l.state.busy).toBe(false)
   })
 })
+
+describe("smart learning", () => {
+  it("picks names and long words, not sentence starts or filler", async () => {
+    const { learnableWords } = await import("./listener")
+    expect(learnableWords("Сегодня пастор Василий прочитает послание Ефесянам, братья.")).toEqual(["Василий", "прочитает", "послание", "Ефесянам"])
+    expect(learnableWords("Это очень хорошо.")).toEqual([])
+  })
+  it("gives learned words and words to know to the model as hints", async () => {
+    const m = await import("./listener")
+    m.setWordsToKnow("Церковь Благодать, Сакраменто")
+    m.forgetLearned()
+    for (let i = 0; i < 3; i++) localStorage.setItem("x", "") // noop
+    const l = new Listener({ start: async () => ({ model: "x" }), stop: async () => {}, transcribe: async () => "" })
+    const p = l as unknown as { addLine: (t: string) => void; prompt: () => string }
+    p.addLine("Пастор Василий говорит о вере.")
+    p.addLine("Брат Василий молится.")
+    const prompt = p.prompt()
+    expect(prompt).toContain("Церковь Благодать")
+    expect(prompt).toContain("Василий")
+  })
+})

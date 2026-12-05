@@ -7,5 +7,6 @@ export {
 };
 
 export {
-    ChapterVerse
+    ChapterVerse,
+    QuoteMatch
 } from "./models.js";

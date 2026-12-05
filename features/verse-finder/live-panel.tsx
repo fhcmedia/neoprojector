@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react"
-import { BookOpenIcon, LoaderIcon, MicIcon, SlidersHorizontalIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
+import { BookOpenIcon, DownloadIcon, LoaderIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
+import { SmartPanel, useTextSize } from "./smart-panel"
+import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import { Service as VerseAI } from "@/bindings/neoprojector/services/verseai"
 import { Service as DevLink } from "@/bindings/neoprojector/services/devlink"
 import { AudioInputPanel } from "@/features/settings/audio-input-panel"
 import { cn } from "@/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import type { ModelStatus } from "@/bindings/neoprojector/services/verseai/models"
-import { getAutoStart, getLanguage, getListener, getSpeechModel, setLanguage, setListenerEngine, setSpeechModel, useListenState, type Listener } from "./listener"
+import { type QuoteMatch, getAutoStart, getLanguage, getListener, setLanguage, setListenerEngine, useListenState, type Listener } from "./listener"
 
 // LiveSermon — the microphone button in the top bar (Windows only) and the
 // Live sermon panel it opens: start/stop listening, the audio check, what
@@ -28,6 +30,7 @@ function listener(): Listener {
         const r = await VerseAI.StartListening(id)
         return { model: r.model, modelId: r.modelId, mode: r.mode, gpu: r.gpu, draft: r.draft }
       },
+      findQuote: (text, tr) => Bible.FindQuote(text, tr) as unknown as Promise<QuoteMatch[]>,
       installed: async () => ((await VerseAI.Models()) as unknown as ModelStatus[]).filter((m) => m.kind === "speech" && m.installed).map((m) => m.id),
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, { ...opts, draft: !!opts.draft }),
@@ -134,7 +137,8 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
   const s = useListenState(l)!
   const [lang, setLang] = useState(getLanguage)
   const [audio, setAudio] = useState(false)
-  const [modelId, setModelId] = useState(getSpeechModel)
+  const [smart, setSmart] = useState(false)
+  const [size] = useTextSize()
   const speech = useQuery({
     queryKey: ["verseai", "models"],
     queryFn: () => VerseAI.Models() as unknown as Promise<ModelStatus[]>,
@@ -209,6 +213,16 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
           >
             <SlidersHorizontalIcon className="size-3.5" /> Audio check
           </button>
+          <button
+            type="button"
+            onClick={() => setSmart((a) => !a)}
+            className={cn(
+              "flex h-8 items-center gap-1.5 rounded-md border border-border/50 px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
+              smart && "bg-muted text-foreground"
+            )}
+          >
+            <SparklesIcon className="size-3.5" /> Smart
+          </button>
         </div>
         {on && (
           <div className="space-y-1">
@@ -232,26 +246,6 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
             )}
           </div>
         )}
-        {!on && !starting && (speech.data?.length ?? 0) > 1 && (
-          <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
-            Speech model
-            <select
-              value={modelId}
-              onChange={(e) => {
-                setModelId(e.target.value)
-                setSpeechModel(e.target.value)
-              }}
-              className="h-7 flex-1 rounded-md border border-border/50 bg-transparent px-1.5 text-[11px] text-foreground"
-            >
-              <option value="">Auto speed (recommended): most accurate that keeps up</option>
-              {speech.data!.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} · {m.id === "whisper-turbo" ? "most accurate, slower" : m.id === "whisper-small" ? "fast, accurate" : "fastest, misses words"}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {!on && !starting && speech.data && speech.data.length === 0 && (
           <div className="text-[11px] text-muted-foreground">Download a speech model first: Settings › AI Verse Finder.</div>
         )}
@@ -261,6 +255,12 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
       {audio && (
         <div className="max-h-[45%] overflow-y-auto border-b border-border/50 px-3">
           <AudioInputPanel />
+        </div>
+      )}
+
+      {smart && (
+        <div className="max-h-[55%] overflow-y-auto border-b border-border/50 px-3">
+          <SmartPanel l={l} />
         </div>
       )}
 
@@ -278,6 +278,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
               >
                 <BookOpenIcon className="size-3.5 shrink-0 text-primary" />
                 <span className="text-xs font-medium">{r.text}</span>
+                {r.quoted && <span className="rounded bg-emerald-500/10 px-1 text-[10px] text-emerald-600 dark:text-emerald-400" title="The preacher read or quoted this verse">quoted</span>}
                 <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">“{r.said}”</span>
                 {r.count > 1 && <span className="text-[10px] text-muted-foreground">×{r.count}</span>}
               </button>
@@ -292,7 +293,8 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
           const el = e.currentTarget
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
         }}
-        className="flex-1 space-y-1.5 overflow-y-auto px-3 py-2 text-[13px] leading-relaxed"
+        style={{ fontSize: size }}
+        className="flex-1 space-y-1.5 overflow-y-auto px-3 py-2 leading-relaxed"
       >
         {!s.lines.length && !s.partial && (
           <div className="pt-6 text-center text-[11px] text-muted-foreground">
@@ -320,7 +322,10 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
       </div>
 
       {s.lines.length > 0 && (
-        <div className="flex justify-end border-t border-border/50 px-3 py-1.5">
+        <div className="flex justify-end gap-3 border-t border-border/50 px-3 py-1.5">
+          <button type="button" onClick={() => saveTranscript(s.lines)} className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">
+            <DownloadIcon className="size-3" /> Save transcript
+          </button>
           <button type="button" onClick={() => l.clear()} className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">
             <Trash2Icon className="size-3" /> Clear
           </button>
@@ -328,4 +333,14 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
       )}
     </div>
   )
+}
+
+function saveTranscript(lines: { text: string; at: number }[]) {
+  const day = new Date().toISOString().slice(0, 10)
+  const body = lines.map((l) => `${new Date(l.at).toLocaleTimeString()}  ${l.text}`).join("\n")
+  const a = document.createElement("a")
+  a.href = URL.createObjectURL(new Blob([body], { type: "text/plain;charset=utf-8" }))
+  a.download = `sermon-${day}.txt`
+  a.click()
+  URL.revokeObjectURL(a.href)
 }

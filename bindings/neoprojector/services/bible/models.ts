@@ -32,3 +32,47 @@ export class ChapterVerse {
         return new ChapterVerse($$parsedSource as Partial<ChapterVerse>);
     }
 }
+
+/**
+ * QuoteMatch is a verse the words heard come from.
+ */
+export class QuoteMatch {
+    "book": string;
+    "chapter": number;
+    "verse": number;
+    "text": string;
+
+    /**
+     * share of the verse's word runs heard, 0-1
+     */
+    "score": number;
+
+    /** Creates a new QuoteMatch instance. */
+    constructor($$source: Partial<QuoteMatch> = {}) {
+        if (!("book" in $$source)) {
+            this["book"] = "";
+        }
+        if (!("chapter" in $$source)) {
+            this["chapter"] = 0;
+        }
+        if (!("verse" in $$source)) {
+            this["verse"] = 0;
+        }
+        if (!("text" in $$source)) {
+            this["text"] = "";
+        }
+        if (!("score" in $$source)) {
+            this["score"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QuoteMatch instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QuoteMatch {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QuoteMatch($$parsedSource as Partial<QuoteMatch>);
+    }
+}
