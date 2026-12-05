@@ -41,8 +41,9 @@ var Catalog = []Model{
 
 	{ID: "embed-bge-m3", Kind: KindEmbed, Name: "BGE-M3", Note: "Best Russian/English verse matching", File: "bge-m3-q8_0.gguf",
 		URL: hf + "ggml-org/bge-m3-Q8_0-GGUF/resolve/main/bge-m3-q8_0.gguf", Size: 634553760, SHA256: "aa473d51f451a22f0fcf39ba3330c14bed38a385712b1113440f69df4047a173", License: "MIT", VRAMBytes: 900 << 20},
-	{ID: "embed-e5-small", Kind: KindEmbed, Name: "Multilingual E5 small", Note: "Light verse matching", File: "multilingual-e5-small-q8_0.gguf",
-		URL: hf + "cstr/multilingual-e5-small-GGUF/resolve/main/multilingual-e5-small-q8_0.gguf", Size: 131624960, SHA256: "0a34067a40f25d3149b36885faa62bee0e5284d0f9edc102acfc00e115d953e8", License: "MIT", VRAMBytes: 250 << 20},
+	{ID: "embed-e5-small", Kind: KindEmbed, Name: "Multilingual E5 small", Note: "Light verse matching", File: "multilingual-e5-small-Q8_0.gguf",
+		// cstr's conversion fails to load in llama.cpp b12847 ("bert model needs to define token type count")
+		URL: hf + "keisuke-miyako/multilingual-e5-small-gguf-q8_0/resolve/main/multilingual-e5-small-Q8_0.gguf", Size: 131953504, SHA256: "0d5a5a0b0ad84faad6357a6145e769b0661f0efbf53acf74598afc34dab454f4", License: "MIT", VRAMBytes: 250 << 20},
 
 	{ID: "qwen3-4b", Kind: KindLLM, Name: "Qwen3 4B", Note: "Understands unclear references (“the next verse”, “back to verse 5”)", File: "Qwen3-4B-Q4_K_M.gguf",
 		URL: hf + "Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf", Size: 2497280256, SHA256: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5", License: "Apache-2.0", VRAMBytes: 3200 << 20},

@@ -260,6 +260,14 @@ func openMainWindow() *application.WebviewWindow {
 		URL:                        "/",
 		EnableFileDrop:             true,
 		DefaultContextMenuDisabled: true,
+		// the AI Verse Finder listens to the sermon audio: allow the microphone
+		// without WebView2's per-site prompt (Windows still enforces its own
+		// privacy switch, which the audio settings explain)
+		Windows: application.WindowsWindow{
+			Permissions: map[application.CoreWebView2PermissionKind]application.CoreWebView2PermissionState{
+				application.CoreWebView2PermissionKindMicrophone: application.CoreWebView2PermissionStateAllow,
+			},
+		},
 	})
 
 	// Forward file drops to the frontend. Wails fires the WindowFilesDropped

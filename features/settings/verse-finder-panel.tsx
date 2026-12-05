@@ -9,6 +9,7 @@ import type {
   Recommendation,
 } from "@/bindings/neoprojector/services/verseai/models"
 import { cn } from "@/lib/utils"
+import { AudioInputPanel, useSavedAudioInput } from "./audio-input-panel"
 
 // VerseFinderPanel — Settings → AI Verse Finder (Windows only). This
 // first part shows what the computer has, which models fit next to
@@ -92,6 +93,8 @@ export function VerseFinderPanel() {
 
   return (
     <div className="divide-y divide-border/40">
+      <ReadyCheck modelsReady={want.every((m) => m.installed)} downloading={want.some((m) => m.downloading)} />
+      <AudioInputPanel />
       <div className="space-y-2 py-3">
         <div className="flex items-center gap-1.5 text-xs font-medium">
           <CpuIcon className="size-3.5" /> This computer
@@ -167,6 +170,37 @@ export function VerseFinderPanel() {
           ))}
         </div>
       </details>
+    </div>
+  )
+}
+
+// ReadyCheck — what's left before the Verse Finder can listen on Sunday.
+function ReadyCheck({ modelsReady, downloading }: { modelsReady: boolean; downloading: boolean }) {
+  const audio = useSavedAudioInput()
+  const heard = !!audio?.heardAt
+  const steps = [
+    { ok: modelsReady, text: modelsReady ? "AI models downloaded" : downloading ? "AI models downloading…" : "Download the recommended AI models (below)" },
+    { ok: !!audio, text: audio ? `Audio input: ${audio.label}` : "Choose the audio input (below)" },
+    {
+      ok: heard,
+      text: heard
+        ? `Heard a good level on it ${new Date(audio!.heardAt!).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+        : "Check the level: press Listen while someone talks into the pulpit mic",
+    },
+  ]
+  const ready = steps.every((s) => s.ok)
+  return (
+    <div className="space-y-1.5 py-3">
+      <div className="text-xs font-medium">{ready ? "Ready for listening" : "Getting ready"}</div>
+      {steps.map((s) => (
+        <div key={s.text} className="flex items-center gap-1.5 text-[11px]">
+          {s.ok ? <CheckIcon className="size-3.5 text-emerald-500" /> : <span className="grid size-3.5 place-items-center"><span className="size-1.5 rounded-full bg-muted-foreground/50" /></span>}
+          <span className={s.ok ? "" : "text-muted-foreground"}>{s.text}</span>
+        </div>
+      ))}
+      <div className="text-[11px] text-muted-foreground">
+        {ready ? "Live listening and verse suggestions come in the next update." : "Best done outside a service."}
+      </div>
     </div>
   )
 }
