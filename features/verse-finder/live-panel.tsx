@@ -28,14 +28,49 @@ function listener(): Listener {
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, opts),
     })
-  // report status changes over the developer connection (ignored when not connected)
+  // stream to the developer's dashboard over the developer connection (dropped when not connected)
   let last = ""
+  let lastStatus = ""
+  let lastPartial = ""
+  let lastLevel = 0
+  let lines = 0
+  const sent = new Set<string>()
+  const ev = (kind: string, data: unknown) => DevLink.Event(kind, JSON.stringify(data)).catch(() => {})
   l.subscribe(() => {
     const s = l.state
     const line = `live: ${s.status}${s.error ? ` — ${s.error}` : ""}${s.model ? ` · ${s.model}` : ""}${s.input ? ` · ${s.input}` : ""}`
     if (line !== last) {
       last = line
       DevLink.Log(line).catch(() => {})
+    }
+    const st = { status: s.status, error: s.error || "", model: s.model || "", input: s.input || "", latency: s.latency || 0, busy: s.busy, speaking: s.speaking }
+    const stKey = JSON.stringify({ ...st, latency: Math.round(st.latency / 100) })
+    if (stKey !== lastStatus) {
+      lastStatus = stKey
+      ev("status", st)
+    }
+    if (s.status === "listening" && Date.now() - lastLevel > 400) {
+      lastLevel = Date.now()
+      ev("level", Math.round(s.level))
+    }
+    if (s.partial !== lastPartial) {
+      lastPartial = s.partial
+      ev("partial", s.partial)
+    }
+    if (s.lines.length === 0 && lines > 0) {
+      lines = 0
+      sent.clear()
+      ev("clear", null)
+    }
+    const fresh = s.lines.filter((x) => x.id > lines)
+    for (const x of fresh) ev("line", { text: x.text, refs: x.refs.map((r) => `${r.book} ${r.chapter}${r.verseStart ? `:${r.verseStart}` : ""}${r.verseEnd && r.verseEnd !== r.verseStart ? `-${r.verseEnd}` : ""}`) })
+    if (fresh.length) lines = fresh[fresh.length - 1].id
+    for (const r of s.refs) {
+      const k = `${r.key}@${r.at}`
+      if (!sent.has(k)) {
+        sent.add(k)
+        ev("ref", { text: r.text, said: r.said })
+      }
     }
   })
   return l

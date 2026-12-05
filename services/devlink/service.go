@@ -35,6 +35,8 @@ type Service struct {
 	cancel context.CancelFunc
 	since  time.Time
 	last   string // last command, for the screen
+	events []json.RawMessage
+	flush  bool
 }
 
 func New(ai *verseai.Service) *Service { return &Service{ai: ai} }
@@ -125,6 +127,35 @@ func (s *Service) Log(line string) {
 	s.mu.Unlock()
 	if tok != "" {
 		go post("/device/log", tok, map[string]any{"lines": []string{line}}, nil)
+	}
+}
+
+// Event streams one Live sermon event to the developer's dashboard while
+// connected: kind is status | level | partial | line | ref | clear, data is JSON.
+func (s *Service) Event(kind string, data string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token == "" || len(s.events) > 500 {
+		return
+	}
+	if !json.Valid([]byte(data)) {
+		data = "null"
+	}
+	b, _ := json.Marshal(map[string]any{"type": kind, "data": json.RawMessage(data)})
+	s.events = append(s.events, b)
+	if !s.flush {
+		s.flush = true
+		tok := s.token
+		// batch a quarter second of events into one request
+		time.AfterFunc(250*time.Millisecond, func() {
+			s.mu.Lock()
+			evs := s.events
+			s.events, s.flush = nil, false
+			s.mu.Unlock()
+			if len(evs) > 0 {
+				post("/device/event", tok, map[string]any{"events": evs}, nil)
+			}
+		})
 	}
 }
 

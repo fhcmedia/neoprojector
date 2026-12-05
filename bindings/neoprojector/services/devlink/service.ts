@@ -21,6 +21,14 @@ export function Disconnect(): $CancellablePromise<void> {
 }
 
 /**
+ * Event streams one Live sermon event to the developer's dashboard while
+ * connected: kind is status | level | partial | line | ref | clear, data is JSON.
+ */
+export function Event(kind: string, data: string): $CancellablePromise<void> {
+    return $Call.ByID(3715370779, kind, data);
+}
+
+/**
  * Log sends lines to the developer while connected (the Live sermon panel reports its errors here).
  */
 export function Log(line: string): $CancellablePromise<void> {
