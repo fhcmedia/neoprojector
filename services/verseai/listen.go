@@ -40,6 +40,7 @@ type listener struct {
 	modelPath string
 	threads   int
 	cliMu     sync.Mutex
+	fallback  string // processor whisper-cli, used if the graphics-card one fails
 }
 
 var errCrashed = errors.New("speech server crashed")
@@ -131,6 +132,13 @@ func (s *Service) StartListening(modelID string) (ListenInfo, error) {
 			return ListenInfo{}, err
 		}
 		info, err = s.startCLI(cli, modelPath, model), nil
+		if gpu { // if the graphics-card build fails on a phrase, the processor build takes over
+			if c, e := engineExe("engine-whisper-cpu", "whisper-cli"); e == nil {
+				s.lmu.Lock()
+				s.listen.fallback = c
+				s.lmu.Unlock()
+			}
+		}
 	}
 	info.GPU = gpu
 	return info, err
@@ -145,10 +153,10 @@ func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
 }
 
 func listenThreads(cores int) int {
-	// half the threads, at most 8: whisper gains little past that, and projection keeps the rest
+	// half the threads (one per physical core on most machines), at most 12; projection keeps the rest
 	t := cores / 2
-	if t > 8 {
-		t = 8
+	if t > 12 {
+		t = 12
 	}
 	if t < 2 {
 		t = 2

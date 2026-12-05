@@ -9,7 +9,7 @@ import (
 )
 
 func TestListenThreads(t *testing.T) {
-	for cores, want := range map[int]int{24: 8, 12: 6, 4: 2, 2: 2} {
+	for cores, want := range map[int]int{32: 12, 24: 12, 12: 6, 4: 2, 2: 2} {
 		if got := listenThreads(cores); got != want {
 			t.Errorf("listenThreads(%d) = %d, want %d", cores, got, want)
 		}
