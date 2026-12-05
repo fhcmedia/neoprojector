@@ -56,8 +56,9 @@ const CATCHUP_MAX = 25 * RATE // merge queued phrases up to 25 s into one run
 const DRAFT_MAX = 8 * RATE
 
 // Auto speed: most accurate first; step down when it can't keep up, climb back when it's fast
-// base is too weak for Russian lines: it only drafts the grey text
-export const LADDER = ["whisper-turbo", "whisper-small"]
+// GigaAM first: ~0.1 s a phrase and better Russian than Whisper; base is too weak
+// for Russian lines: it only drafts the grey text
+export const LADDER = ["gigaam-v4", "whisper-turbo", "whisper-small"]
 const LAG_MS = 3000 // a phrase slower than this (or a backlog) counts as lagging
 const FAST_MS = 900
 const LAGS_TO_DROP = 2
@@ -147,9 +148,9 @@ function learn(text: string) {
 export type Speed = "accurate" | "auto" | "fast"
 export const getSpeed = (): Speed => {
   const m = getSpeechModel()
-  return m === "whisper-turbo" ? "accurate" : m === "whisper-small" || m === "whisper-base" ? "fast" : "auto"
+  return m === "whisper-turbo" ? "accurate" : m === "gigaam-v4" || m === "whisper-small" || m === "whisper-base" ? "fast" : "auto"
 }
-export const setSpeed = (s: Speed) => setSpeechModel(s === "accurate" ? "whisper-turbo" : s === "fast" ? "whisper-small" : "")
+export const setSpeed = (s: Speed) => setSpeechModel(s === "accurate" ? "whisper-turbo" : s === "fast" ? "gigaam-v4" : "")
 export const getSpeechModel = () => localStorage.getItem(MODEL_KEY) || ""
 export const setSpeechModel = (m: string) => localStorage.setItem(MODEL_KEY, m)
 

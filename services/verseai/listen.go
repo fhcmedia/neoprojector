@@ -27,6 +27,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 type listener struct {
@@ -48,6 +50,10 @@ type listener struct {
 	draftThreads int
 	draftMu      sync.Mutex
 	exeMu        sync.Mutex // guards cli and fallback
+	// GigaAM through sherpa-onnx's websocket server (see sherpa.go)
+	ws     *websocket.Conn
+	wsAddr string
+	wsMu   sync.Mutex
 }
 
 var errCrashed = errors.New("speech server crashed")
@@ -99,9 +105,9 @@ func whisperEngine() (id string, gpu bool) {
 // on Windows runs on the processor, where small answers in well under a second and
 // turbo takes a few), then turbo, then base.
 func (s *Service) speechModel(id string) (Model, error) {
-	order := []string{id, "whisper-small", "whisper-turbo", "whisper-base"}
+	order := []string{id, "gigaam-v4", "whisper-small", "whisper-turbo", "whisper-base"}
 	for _, id := range order {
-		if m, ok := modelByID(id); ok && installed(m) {
+		if m, ok := modelByID(id); ok && installed(m) && (!isSherpa(m) || !marked(markSherpa)) {
 			return m, nil
 		}
 	}
@@ -146,6 +152,26 @@ func (s *Service) StartListening(modelID string) (ListenInfo, error) {
 	if err != nil {
 		return ListenInfo{}, err
 	}
+	if isSherpa(model) {
+		info, err := s.startSherpa(model)
+		if err == nil {
+			return info, nil
+		}
+		if errors.Is(err, errCrashed) {
+			mark(markSherpa) // fails on this computer: Whisper from now on
+		}
+		// GigaAM didn't start: fall back to Whisper
+		ok := false
+		for _, id := range []string{"whisper-small", "whisper-turbo", "whisper-base"} {
+			if m, found := modelByID(id); found && installed(m) {
+				model, ok = m, true
+				break
+			}
+		}
+		if !ok {
+			return ListenInfo{}, fmt.Errorf("GigaAM didn't start (%v) and no Whisper model is downloaded", err)
+		}
+	}
 	engine, gpu := whisperEngine()
 	exe, err := engineExe(engine, "whisper-server")
 	if err != nil {
@@ -185,6 +211,10 @@ func (s *Service) StartListening(modelID string) (ListenInfo, error) {
 func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
+	if old := s.listen; old != nil && old.cmd != nil && old.cmd.Process != nil {
+		old.cmd.Process.Kill() // e.g. the GigaAM server, when switching to Whisper
+		<-old.done
+	}
 	cores := s.Hardware().Cores
 	t := listenThreads(cores)
 	l := &listener{model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: &tailBuffer{max: 8 << 10}, cli: cli, modelPath: modelPath, threads: t, slots: make(chan struct{}, 2)}
@@ -333,6 +363,9 @@ func (s *Service) Transcribe(pcm string, opts TranscribeOptions) (string, error)
 	}
 	if !opts.Draft {
 		keepPhrase(raw)
+	}
+	if l.ws != nil {
+		return l.transcribeSherpa(raw)
 	}
 	if l.cli != "" {
 		return l.transcribeCLI(raw, opts)

@@ -44,8 +44,8 @@ function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: bool
 
 const SPEEDS: { id: Speed; label: string; hint: string }[] = [
   { id: "accurate", label: "Accurate", hint: "Whisper turbo: best words, ~2 s a line on the processor" },
-  { id: "auto", label: "Auto", hint: "Most accurate that keeps up; switches by itself" },
-  { id: "fast", label: "Max speed", hint: "Whisper small: ~0.5 s a line, misses more words" },
+  { id: "auto", label: "Auto", hint: "GigaAM when it's downloaded, otherwise the most accurate Whisper that keeps up" },
+  { id: "fast", label: "Max speed", hint: "GigaAM: ~0.1 s a line, made for Russian (Whisper small if GigaAM isn't downloaded)" },
 ]
 
 export function SmartPanel({ l }: { l: Listener }) {

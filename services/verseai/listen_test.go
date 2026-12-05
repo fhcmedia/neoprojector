@@ -3,6 +3,7 @@ package verseai
 import (
 	"encoding/base64"
 	"encoding/binary"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -107,5 +108,16 @@ func TestCleanText(t *testing.T) {
 		if got := cleanText(in); got != want {
 			t.Errorf("cleanText(%q)\n got %q\nwant %q", in, got, want)
 		}
+	}
+}
+
+func TestSherpaMessage(t *testing.T) {
+	pcm := []byte{0x00, 0x40, 0x00, 0xc0} // 16384, -16384
+	m := sherpaMessage(pcm)
+	if len(m) != 16 || binary.LittleEndian.Uint32(m) != 16000 || binary.LittleEndian.Uint32(m[4:]) != 8 {
+		t.Fatalf("header %v", m[:8])
+	}
+	if a, b := math.Float32frombits(binary.LittleEndian.Uint32(m[8:])), math.Float32frombits(binary.LittleEndian.Uint32(m[12:])); a != 0.5 || b != -0.5 {
+		t.Fatalf("samples %v %v", a, b)
 	}
 }

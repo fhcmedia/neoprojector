@@ -85,7 +85,7 @@ export function VerseFinderPanel() {
   const h = hw.data
   const r = rec.data
   // whisper-small too (keeps up on the processor), and the graphics-card speech engine when there's a card for it
-  const recommended = new Set([r.speech, "whisper-small", r.embed, r.llm, r.engine, "engine-whisper-cpu", r.onGpu ? "engine-whisper-vulkan" : ""].filter(Boolean))
+  const recommended = new Set(["gigaam-v4", "engine-sherpa", r.speech, "whisper-small", r.embed, r.llm, r.engine, "engine-whisper-cpu", r.onGpu ? "engine-whisper-vulkan" : ""].filter(Boolean))
   const want = models.data.filter((m) => recommended.has(m.id))
   const missing = want.filter((m) => !m.installed && !m.downloading)
   const others = models.data.filter((m) => !recommended.has(m.id))
