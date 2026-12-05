@@ -1,0 +1,50 @@
+name: Whisper engine (Windows, Vulkan)
+
+# Builds whisper.cpp for Windows with the Vulkan backend (AMD/NVIDIA/Intel
+# graphics) and publishes the binaries as a zip on a release in this repo, for
+# the AI Verse Finder to download. whisper.cpp publishes no Windows Vulkan build.
+# Trigger: push a tag "whisper-engine-<whisper.cpp tag>", e.g. whisper-engine-v1.9.6.
+# Does not touch app releases (those come from main / v* / win-* tags).
+on:
+  push:
+    tags: ["whisper-engine-*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - id: ver
+        shell: bash
+        run: echo "tag=${GITHUB_REF_NAME#whisper-engine-}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ steps.ver.outputs.tag }}
+      - uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: false
+          cache: true
+          stripdown: true
+      - name: Build
+        shell: bash
+        run: |
+          cmake -B build -DGGML_VULKAN=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_SDL2=OFF -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=ON
+          cmake --build build --config Release -j 4 --target whisper-cli whisper-server whisper-bench
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p out/Release
+          cp build/bin/Release/*.exe build/bin/Release/*.dll out/Release/ 2>/dev/null || true
+          ls -la out/Release
+          cd out && 7z a ../whisper-vulkan-${{ steps.ver.outputs.tag }}-win-x64.zip Release > /dev/null
+          cd .. && sha256sum whisper-vulkan-*.zip && stat -c '%s' whisper-vulkan-*.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Whisper engine ${{ steps.ver.outputs.tag }} (Windows, Vulkan)
+          prerelease: true
+          files: whisper-vulkan-*.zip
+          body: whisper.cpp ${{ steps.ver.outputs.tag }} built with GGML_VULKAN=ON for the AI Verse Finder.
