@@ -15,13 +15,23 @@ import (
 // transcribeCLI runs whisper-cli on one phrase (used when whisper-server
 // crashes on this computer). One at a time; greedy decoding for speed.
 func (l *listener) transcribeCLI(pcm []byte, opts TranscribeOptions) (string, error) {
-	model, threads, mu := l.modelPath, l.threads, &l.cliMu
+	var model string
+	var threads int
 	if opts.Draft && l.draftModel != "" {
-		// quick draft with the small model, alongside the accurate run
-		model, threads, mu = l.draftModel, l.draftThreads, &l.draftMu
+		// quick draft with the light model, alongside the accurate runs
+		l.draftMu.Lock()
+		defer l.draftMu.Unlock()
+		model, threads = l.draftModel, l.draftThreads
+	} else {
+		// up to two accurate runs at once (consecutive stretches when they queue up):
+		// alone, a run gets all its threads; next to another, half
+		l.slots <- struct{}{}
+		defer func() { <-l.slots }()
+		model, threads = l.modelPath, l.threads
+		if len(l.slots) > 1 {
+			threads = max(2, l.threads/2)
+		}
 	}
-	mu.Lock()
-	defer mu.Unlock()
 	exe, fallback := l.exes()
 	text, err := l.runCLI(exe, model, threads, pcm, opts)
 	if err != nil && fallback != "" {

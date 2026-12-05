@@ -41,8 +41,8 @@ type listener struct {
 	cli       string
 	modelPath string
 	threads   int
-	cliMu     sync.Mutex
-	fallback  string // processor whisper-cli, used if the graphics-card one fails
+	slots     chan struct{} // parallel whisper-cli runs (2)
+	fallback  string        // processor whisper-cli, used if the graphics-card one fails
 	// second model for quick drafts (whisper-small next to turbo), run in parallel
 	draftModel   string
 	draftThreads int
@@ -187,7 +187,7 @@ func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
 	defer s.lmu.Unlock()
 	cores := s.Hardware().Cores
 	t := listenThreads(cores)
-	l := &listener{model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: &tailBuffer{max: 8 << 10}, cli: cli, modelPath: modelPath, threads: t}
+	l := &listener{model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: &tailBuffer{max: 8 << 10}, cli: cli, modelPath: modelPath, threads: t, slots: make(chan struct{}, 2)}
 	// two runs at once: a light model drafts the words every second (grey), the
 	// chosen model writes the accurate line. The draft must stay cheap: on the church
 	// PC a small-model draft on 3 threads slowed turbo from ~2 s to ~10 s a phrase.

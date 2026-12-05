@@ -123,7 +123,12 @@ export class Listener {
   private gen = 0 // bumps on stop so late answers are dropped
   private previews = true
   private draft = false // a second, small model drafts the grey text in parallel
-  private inflight: Float32Array | null = null // the phrase the accurate model is on
+  private inflight = new Map<number, Float32Array>() // stretches being recognised, by number
+  private workers = 1 // parallel recognition runs (2 in whisper-cli mode)
+  private active = 0
+  private issued = 0
+  private written = 0
+  private done = new Map<number, { text: string; ms: number; sec: number }>()
   private finalsDone = 0
   private auto = false
   private ladder: string[] = []
@@ -169,6 +174,7 @@ export class Listener {
       // one whisper-cli run per phrase: no preview runs, they'd queue up behind the real ones,
       // unless a second (small) model drafts them alongside
       this.draft = !!r.draft
+      this.workers = mode === "cli" ? 2 : 1
       this.previews = mode !== "cli" || this.draft
       if (gen !== this.gen) {
         stream.getTracks().forEach((t) => t.stop())
@@ -226,7 +232,10 @@ export class Listener {
     this.pre = []
     this.seg = []
     this.finals = []
-    this.inflight = null
+    this.inflight.clear()
+    this.done.clear()
+    this.active = 0
+    this.written = this.issued = 0
     this.partialBusy = this.finalBusy = false
     this.engine.stop().catch(() => {})
   }
@@ -311,7 +320,7 @@ export class Listener {
   /** Two models: the small one drafts everything not yet written by the accurate one. */
   private async draftPartial() {
     if (this.partialBusy) return
-    const parts = [...(this.inflight ? [this.inflight] : []), ...this.finals, ...this.seg]
+    const parts = [...[...this.inflight.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]), ...this.finals, ...this.seg]
     if (!parts.length) return
     let audio = concat(parts)
     // only the newest 8 s: a long draft competes with the accurate run for the processor
@@ -370,6 +379,7 @@ export class Listener {
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || this.ladder[to]))
       this.hw = { mode: r.mode || "", gpu: !!r.gpu, model: r.model }
       this.draft = !!r.draft
+      this.workers = r.mode === "cli" ? 2 : 1
       this.previews = r.mode !== "cli" || this.draft
       this.set({ model: this.label(note), latency: undefined })
     } catch {
@@ -377,40 +387,64 @@ export class Listener {
     }
   }
 
+  /**
+   * Recognises finished stretches. With parallel workers (whisper-cli mode) two
+   * runs work on consecutive stretches at once when they queue up; lines are
+   * still added in order.
+   */
   private async pump() {
-    if (this.finalBusy) return
-    this.finalBusy = true
-    this.set({ busy: true })
     const gen = this.gen
-    while (this.finals.length && gen === this.gen) {
+    const max = this.workers
+    while (this.finals.length && this.active < max && gen === this.gen) {
       let audio = this.finals.shift()!
-      // behind? merge what's waiting into one run: one model pass instead of several
-      while (this.finals.length && audio.length + this.finals[0].length <= CATCHUP_MAX) audio = concat([audio, this.finals.shift()!])
-      this.inflight = audio
-      try {
-        const t0 = performance.now()
-        const text = (await this.engine.transcribe(toBase64(audio), { language: getLanguage(), prompt: this.prompt() })).trim()
-        if (gen !== this.gen) return
-        const ms = performance.now() - t0
-        this.set({ latency: this.state.latency ? this.state.latency * 0.6 + ms * 0.4 : ms })
-        this.inflight = null
-        this.finalsDone++
-        const dropped = !text ? "empty" : isJunk(text) ? "junk" : undefined
-        this.set({ phrase: { n: this.finalsDone, sec: Math.round((audio.length / RATE) * 10) / 10, ms: Math.round(ms), text, dropped } })
-        if (!dropped) this.addLine(text)
-        if (this.draft && (this.seg.length || this.finals.length)) this.partial() // redraft what's still unwritten
-        else if (!this.seg.length && !this.finals.length) this.set({ partial: "" })
-        await this.tune(ms, gen)
-        if (gen !== this.gen) return
-      } catch (e) {
-        if (gen !== this.gen) return
-        this.set({ status: "error", error: String((e as Error)?.message || e) })
-        this.teardown()
-        return
-      }
+      // far behind? merge what's waiting beyond what the workers can take into one run
+      while (this.finals.length > max && audio.length + this.finals[0].length <= CATCHUP_MAX) audio = concat([audio, this.finals.shift()!])
+      const n = ++this.issued
+      this.inflight.set(n, audio)
+      this.active++
+      this.finalBusy = true
+      this.set({ busy: true })
+      this.run(n, audio, gen)
     }
-    this.finalBusy = false
-    this.set({ busy: false })
+  }
+
+  private async run(n: number, audio: Float32Array, gen: number) {
+    let text = ""
+    let ms = 0
+    try {
+      const t0 = performance.now()
+      text = (await this.engine.transcribe(toBase64(audio), { language: getLanguage(), prompt: this.prompt() })).trim()
+      ms = performance.now() - t0
+    } catch (e) {
+      if (gen !== this.gen) return
+      this.set({ status: "error", error: String((e as Error)?.message || e) })
+      this.teardown()
+      return
+    }
+    if (gen !== this.gen) return
+    this.done.set(n, { text, ms, sec: audio.length / RATE })
+    // add finished lines in order: a later stretch can finish first
+    while (this.done.has(this.written + 1)) {
+      const k = ++this.written
+      const r = this.done.get(k)!
+      this.done.delete(k)
+      this.inflight.delete(k)
+      this.finalsDone++
+      this.set({ latency: this.state.latency ? this.state.latency * 0.6 + r.ms * 0.4 : r.ms })
+      const dropped = !r.text ? "empty" : isJunk(r.text) ? "junk" : undefined
+      this.set({ phrase: { n: this.finalsDone, sec: Math.round(r.sec * 10) / 10, ms: Math.round(r.ms), text: r.text, dropped } })
+      if (!dropped) this.addLine(r.text)
+    }
+    this.active--
+    if (this.draft && (this.seg.length || this.finals.length || this.inflight.size)) this.partial() // redraft what's still unwritten
+    else if (!this.seg.length && !this.finals.length && !this.inflight.size) this.set({ partial: "" })
+    await this.tune(ms, gen)
+    if (gen !== this.gen) return
+    if (this.finals.length) this.pump()
+    else if (!this.active) {
+      this.finalBusy = false
+      this.set({ busy: false })
+    }
   }
 
   private addLine(text: string) {

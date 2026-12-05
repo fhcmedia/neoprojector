@@ -67,3 +67,27 @@ describe("two models", () => {
     expect(transcribe.mock.calls.filter((c) => c[1].draft).length).toBe(1)
   })
 })
+
+describe("parallel workers", () => {
+  it("runs two stretches at once and adds their lines in order", async () => {
+    const resolvers: ((t: string) => void)[] = []
+    const transcribe = vi.fn(() => new Promise<string>((ok) => resolvers.push(ok)))
+    const l = new Listener({ start: async () => ({ model: "x" }), stop: async () => {}, transcribe })
+    const p = l as unknown as { workers: number; finals: Float32Array[]; pump: () => Promise<void> }
+    p.workers = 2
+    p.finals.push(new Float32Array(16000), new Float32Array(16000), new Float32Array(16000))
+    await p.pump()
+    expect(transcribe).toHaveBeenCalledTimes(2) // two at once, the third waits
+    resolvers[1]("Второе предложение.") // the second finishes first
+    await new Promise((r) => setTimeout(r, 0))
+    expect(l.state.lines.length).toBe(0) // held until the first is done
+    resolvers[0]("Первое предложение.")
+    await new Promise((r) => setTimeout(r, 0))
+    expect(l.state.lines.map((x) => x.text)).toEqual(["Первое предложение.", "Второе предложение."])
+    expect(transcribe).toHaveBeenCalledTimes(3) // the third started
+    resolvers[2]("Третье.")
+    await new Promise((r) => setTimeout(r, 0))
+    expect(l.state.lines.length).toBe(3)
+    expect(l.state.busy).toBe(false)
+  })
+})
