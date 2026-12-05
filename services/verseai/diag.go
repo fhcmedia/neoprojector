@@ -109,7 +109,7 @@ loop:
 		exe, args, answered, time.Since(t0).Round(time.Millisecond), exited, exitErr, cmd.ProcessState.ExitCode(), out.String())
 }
 
-var engineName = regexp.MustCompile(`^(whisper|llama)-[a-z0-9-]+$`)
+var engineName = regexp.MustCompile(`^(whisper|llama|sherpa)-[a-z0-9-]+$`)
 
 // RunEngine runs one of the downloaded engine programs (whisper-*, llama-*)
 // with arguments, for up to two minutes, and returns its output and exit code.
@@ -139,6 +139,16 @@ func (s *Service) RunEngine(name string, args []string) string {
 			exe = p
 			break
 		}
+	}
+	if exe == "" && dir != "" && engineDir.MatchString(dir) {
+		// an engine installed by fetch-engine that isn't in the catalog yet (e.g. sherpa-onnx)
+		root := filepath.Join(aiDir(), dir)
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.EqualFold(d.Name(), name+".exe") && exe == "" {
+				exe = p
+			}
+			return nil
+		})
 	}
 	if exe == "" {
 		return name + " not found in the downloaded engines"
@@ -181,7 +191,7 @@ func SaveSample(name string, data []byte) (string, error) {
 
 var vkEnv = regexp.MustCompile(`^(VK|GGML_VK)_[A-Z0-9_]+=[A-Za-z0-9_,~.:-]*$`)
 
-var engineDir = regexp.MustCompile(`^whisper-[a-z0-9.-]+$`)
+var engineDir = regexp.MustCompile(`^(whisper|sherpa)-[a-z0-9.-]+$`)
 
 // FetchEngine installs an engine build from this project's own GitHub
 // releases (checksum required) into the AI folder, for testing new engine
@@ -191,7 +201,7 @@ func FetchEngine(url, sha, dir string) (string, error) {
 		return "", errors.New("only zips from fhcmedia/neoprojector releases")
 	}
 	if !engineDir.MatchString(dir) || len(sha) != 64 {
-		return "", errors.New("dir must be whisper-*, sha256 required")
+		return "", errors.New("dir must be whisper-* or sherpa-*, sha256 required")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()

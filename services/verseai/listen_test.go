@@ -88,7 +88,7 @@ func TestDedupe(t *testing.T) {
 }
 
 func TestAudioCtx(t *testing.T) {
-	for sec, want := range map[int]int{1: 700, 6: 700, 10: 800, 30: 1500} {
+	for sec, want := range map[int]int{1: 500, 4: 500, 6: 600, 10: 800, 30: 1500} {
 		if got := audioCtx(sec * 32000); got != want {
 			t.Errorf("audioCtx(%ds) = %d, want %d", sec, got, want)
 		}

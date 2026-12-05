@@ -54,11 +54,13 @@ describe("two models", () => {
       o.draft ? Promise.resolve("draft words") : new Promise<string>((ok) => (finish = ok)),
     )
     const l = new Listener({ start: async () => ({ model: "x" }), stop: async () => {}, transcribe })
-    const p = l as unknown as { draft: boolean; previews: boolean; finals: Float32Array[]; pump: () => Promise<void>; partial: () => Promise<void> }
+    const p = l as unknown as { draft: boolean; previews: boolean; finals: Float32Array[]; seg: Float32Array[]; pump: () => Promise<void>; partial: () => Promise<void> }
     p.draft = p.previews = true
     p.finals.push(new Float32Array(16000))
     const pumping = p.pump()
+    p.seg = [new Float32Array(16000)] // the next sentence is being spoken
     await p.partial()
+    p.seg = []
     expect(l.state.partial).toBe("draft words") // grey text while the accurate model works
     finish("Откроем Евангелие от Иоанна, 3 глава, 16 стих.")
     await pumping

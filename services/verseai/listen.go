@@ -199,8 +199,9 @@ func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
 				continue
 			}
 			if p, err := target(m); err == nil {
+				// leave cores for projection: 12 physical -> accurate 8, draft 2
 				l.draftThreads = 2
-				l.draftModel, l.threads = p, max(4, t-l.draftThreads)
+				l.draftModel, l.threads = p, max(4, t-l.draftThreads-2)
 				t = l.threads
 				break
 			}

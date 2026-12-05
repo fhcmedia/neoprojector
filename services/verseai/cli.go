@@ -61,12 +61,13 @@ func (l *listener) useFallback(failed string) {
 
 // audioCtx: encode only as much audio as the phrase holds (50 frames a second,
 // plus headroom) instead of whisper's fixed 30 s window: several times faster
-// on short phrases with the same words. Below ~700 frames large-v3-turbo starts
-// repeating the last sentence, so that's the floor.
+// on short phrases with the same words. Below ~450 frames large-v3-turbo loops
+// badly; at 500 an occasional repeat is collapsed afterwards (church PC: 2.4 s
+// at 700 -> 1.7 s at 450 for a 4 s phrase, same words).
 func audioCtx(pcmBytes int) int {
 	n := pcmBytes/32000*50 + 300
-	if n < 700 {
-		n = 700
+	if n < 500 {
+		n = 500
 	}
 	if n > 1500 {
 		n = 1500

@@ -50,13 +50,14 @@ const PREROLL = 3 // frames kept before speech starts
 const END_SILENCE = 4 // ~510 ms of quiet ends a stretch
 const SOFT_MAX = Math.round(4000 / FRAME_MS) // after 4 s, cut at the next dip
 const HARD_MAX = Math.round(7000 / FRAME_MS)
-const PARTIAL_EVERY = 900 // ms
+const PARTIAL_EVERY = 1200 // ms
 const MAX_LINES = 400
 const CATCHUP_MAX = 25 * RATE // merge queued phrases up to 25 s into one run
 const DRAFT_MAX = 8 * RATE
 
 // Auto speed: most accurate first; step down when it can't keep up, climb back when it's fast
-export const LADDER = ["whisper-turbo", "whisper-small", "whisper-base"]
+// base is too weak for Russian lines: it only drafts the grey text
+export const LADDER = ["whisper-turbo", "whisper-small"]
 const LAG_MS = 3000 // a phrase slower than this (or a backlog) counts as lagging
 const FAST_MS = 900
 const LAGS_TO_DROP = 2
@@ -71,7 +72,12 @@ const JUNK = [
 const isJunk = (t: string) => JUNK.some((r) => r.test(t.trim()))
 
 const LANG_KEY = "neoprojector.verseai.language"
-export const getLanguage = () => localStorage.getItem(LANG_KEY) || "ru"
+// "auto" made whisper guess the language of every short stretch (French,
+// Ukrainian, Polish lines in a Russian sermon), so it's no longer offered
+export const getLanguage = () => {
+  const l = localStorage.getItem(LANG_KEY)
+  return l === "en" ? "en" : "ru"
+}
 export const setLanguage = (l: string) => localStorage.setItem(LANG_KEY, l)
 const AUTO_KEY = "neoprojector.verseai.autoStart"
 /** Start listening when NeoProjector opens (on unless turned off in Settings). */
@@ -255,7 +261,8 @@ export class Listener {
       // one whisper-cli run per phrase: no preview runs, they'd queue up behind the real ones,
       // unless a second (small) model drafts them alongside
       this.draft = !!r.draft
-      this.workers = mode === "cli" ? 2 : 1
+      // one accurate run at a time: two side by side measured slower on the church PC
+      this.workers = 1
       this.previews = mode !== "cli" || this.draft
       if (gen !== this.gen) {
         stream.getTracks().forEach((t) => t.stop())
@@ -405,7 +412,8 @@ export class Listener {
   /** Two models: the small one drafts everything not yet written by the accurate one. */
   private async draftPartial() {
     if (this.partialBusy) return
-    const parts = [...[...this.inflight.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]), ...this.finals, ...this.seg]
+    // only what's not yet sent for the accurate line: the sentence being spoken
+    const parts = this.seg.length ? [...this.seg] : [...this.finals]
     if (!parts.length) return
     let audio = concat(parts)
     // only the newest 8 s: a long draft competes with the accurate run for the processor
@@ -464,7 +472,7 @@ export class Listener {
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || this.ladder[to]))
       this.hw = { mode: r.mode || "", gpu: !!r.gpu, model: r.model }
       this.draft = !!r.draft
-      this.workers = r.mode === "cli" ? 2 : 1
+      this.workers = 1
       this.previews = r.mode !== "cli" || this.draft
       this.set({ model: this.label(note), latency: undefined })
     } catch {
