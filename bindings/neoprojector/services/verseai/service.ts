@@ -14,6 +14,22 @@ export function Cancel(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * DiagnoseListen runs whisper-server the way Start listening does, but
+ * waits up to 25 s and reports everything it printed, its exit code and
+ * whether it answered.
+ */
+export function DiagnoseListen(modelID: string, extra: string[]): $CancellablePromise<string> {
+    return $Call.ByID(2643777982, modelID, extra);
+}
+
+/**
+ * Diagnostics is a JSON report: hardware, recommendation, models, the files in the AI folder.
+ */
+export function Diagnostics(): $CancellablePromise<string> {
+    return $Call.ByID(2428270183);
+}
+
+/**
  * Download starts fetching one model in the background. It never runs
  * by itself: only the Download button in Settings calls it.
  */
@@ -44,6 +60,14 @@ export function Recommendation(): $CancellablePromise<$models.Recommendation> {
 
 export function Remove(id: string): $CancellablePromise<void> {
     return $Call.ByID(1554480877, id);
+}
+
+/**
+ * RunEngine runs one of the downloaded engine programs (whisper-*, llama-*)
+ * with arguments, for up to two minutes, and returns its output and exit code.
+ */
+export function RunEngine(name: string, args: string[]): $CancellablePromise<string> {
+    return $Call.ByID(2632230656, name, args);
 }
 
 /**

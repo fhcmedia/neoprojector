@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { BookOpenIcon, LoaderIcon, MicIcon, SlidersHorizontalIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
 import { Service as VerseAI } from "@/bindings/neoprojector/services/verseai"
+import { Service as DevLink } from "@/bindings/neoprojector/services/devlink"
 import { AudioInputPanel } from "@/features/settings/audio-input-panel"
 import { cn } from "@/lib/utils"
 import { useQuery } from "@tanstack/react-query"
@@ -20,14 +21,24 @@ export function openBibleRef(text: string) {
 }
 
 function listener(): Listener {
-  return (
-    getListener() ||
-    setListenerEngine({
+  const existing = getListener()
+  if (existing) return existing
+  const l = setListenerEngine({
       start: async (id) => ({ model: (await VerseAI.StartListening(id)).model }),
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, opts),
     })
-  )
+  // report status changes over the developer connection (ignored when not connected)
+  let last = ""
+  l.subscribe(() => {
+    const s = l.state
+    const line = `live: ${s.status}${s.error ? ` — ${s.error}` : ""}${s.model ? ` · ${s.model}` : ""}${s.input ? ` · ${s.input}` : ""}`
+    if (line !== last) {
+      last = line
+      DevLink.Log(line).catch(() => {})
+    }
+  })
+  return l
 }
 
 export function LiveSermonButton() {

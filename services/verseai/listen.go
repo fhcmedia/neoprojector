@@ -156,7 +156,7 @@ func (s *Service) startServer(exe, modelPath string, model Model) (ListenInfo, e
 	for {
 		select {
 		case <-l.done:
-			return ListenInfo{}, fmt.Errorf("speech recognition stopped while loading: %s", l.logs.last())
+			return ListenInfo{}, fmt.Errorf("speech recognition stopped while loading (exit code %d): %s", cmd.ProcessState.ExitCode(), l.logs.lastN(4))
 		default:
 		}
 		if r, err := http.Get(l.url + "/"); err == nil {
@@ -311,6 +311,16 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 		t.buf = t.buf[len(t.buf)-t.max:]
 	}
 	return len(p), nil
+}
+
+func (t *tailBuffer) lastN(n int) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(t.buf)), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " | ")
 }
 
 func (t *tailBuffer) last() string {

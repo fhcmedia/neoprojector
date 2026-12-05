@@ -10,6 +10,7 @@ import type {
 } from "@/bindings/neoprojector/services/verseai/models"
 import { cn } from "@/lib/utils"
 import { AudioInputPanel, useSavedAudioInput } from "./audio-input-panel"
+import { DevConnection } from "./dev-connection"
 
 // VerseFinderPanel — Settings → AI Verse Finder (Windows only). This
 // first part shows what the computer has, which models fit next to
@@ -94,6 +95,7 @@ export function VerseFinderPanel() {
 
   return (
     <div className="divide-y divide-border/40">
+      <DevConnection />
       <ReadyCheck modelsReady={want.every((m) => m.installed)} downloading={want.some((m) => m.downloading)} />
       <AudioInputPanel />
       <div className="space-y-2 py-3">

@@ -18,6 +18,7 @@ import (
 	"neoprojector/database"
 	"neoprojector/services/backgrounds"
 	"neoprojector/services/bible"
+	"neoprojector/services/devlink"
 	"neoprojector/services/displays"
 	"neoprojector/services/liveupdate"
 	"neoprojector/services/media"
@@ -193,6 +194,7 @@ func main() {
 		func(id int64) bool { return media.ReferencesMedia(displays.LiveJSON(displaysSvc), id) },
 	)
 
+	verseAI := verseai.New()
 	app := application.New(application.Options{
 		Name:        "neoprojector",
 		Description: "Church presentation software",
@@ -216,7 +218,9 @@ func main() {
 			application.NewService(presentations.New(db)),
 			application.NewService(backgrounds.New(db)),
 			// AI Verse Finder (Windows only): hardware check, model picks, downloads on click
-			application.NewService(verseai.New()),
+			application.NewService(verseAI),
+			// developer connection: Settings › AI Verse Finder, PIN from the developer, fixed diagnostics only
+			application.NewService(devlink.New(verseAI)),
 		},
 		Assets: application.AssetOptions{
 			Handler: spaFallback(application.AssetFileServerFS(assets)),
