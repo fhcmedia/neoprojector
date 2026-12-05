@@ -243,6 +243,12 @@ func (s *Service) run(c command) (string, error) {
 	case "listen-stop":
 		s.ai.StopListening()
 		return "stopped", nil
+	case "download":
+		return "started", s.ai.Download(a.Model)
+	case "fetch-engine":
+		var f struct{ URL, SHA256, Dir string }
+		json.Unmarshal(c.Args, &f)
+		return verseai.FetchEngine(f.URL, f.SHA256, f.Dir)
 	case "sample":
 		data, err := base64.StdEncoding.DecodeString(a.Data)
 		if err != nil {
@@ -250,7 +256,7 @@ func (s *Service) run(c command) (string, error) {
 		}
 		return verseai.SaveSample(a.Name, data)
 	}
-	return "", fmt.Errorf("unknown command %q (ping, diag, logs, listen-test, engine, listen-start, listen-stop, sample)", c.Cmd)
+	return "", fmt.Errorf("unknown command %q (ping, diag, logs, listen-test, engine, listen-start, listen-stop, download, fetch-engine, sample)", c.Cmd)
 }
 
 // tailLog: the end of the app's log file.

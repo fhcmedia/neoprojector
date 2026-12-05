@@ -1,6 +1,7 @@
 package verseai
 
 import (
+	"encoding/base64"
 	"encoding/binary"
 	"os"
 	"strings"
@@ -47,4 +48,28 @@ func TestLiveTranscribe(t *testing.T) {
 	if !strings.Contains(text, "Иоанна") {
 		t.Fatalf("got %q", text)
 	}
+}
+
+// WHISPER_CLI=path/to/whisper-cli WHISPER_MODEL=… WHISPER_WAV=… go test -run CLI
+func TestCLITranscribe(t *testing.T) {
+	cli, model, wav := os.Getenv("WHISPER_CLI"), os.Getenv("WHISPER_MODEL"), os.Getenv("WHISPER_WAV")
+	if cli == "" {
+		t.Skip("set WHISPER_CLI, WHISPER_MODEL and WHISPER_WAV to run")
+	}
+	s := New()
+	s.hw = &Hardware{Cores: 8}
+	info := s.startCLI(cli, model, Model{ID: "whisper-small", Name: "Whisper small"})
+	if info.Mode != "cli" {
+		t.Fatal(info)
+	}
+	b, _ := os.ReadFile(wav)
+	text, err := s.Transcribe(base64.StdEncoding.EncodeToString(b[44:]), TranscribeOptions{Language: "ru", Prompt: "Евангелие от Иоанна 3:16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(text)
+	if !strings.Contains(text, "Иоанна") {
+		t.Fatalf("got %q", text)
+	}
+	s.StopListening()
 }

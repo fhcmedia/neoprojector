@@ -134,6 +134,12 @@ export class ListenInfo {
     "modelId": string;
     "threads": number;
 
+    /**
+     * Mode is "server" (fast, stays loaded) or "cli" (one run per phrase; no live preview)
+     */
+    "mode": string;
+    "gpu": boolean;
+
     /** Creates a new ListenInfo instance. */
     constructor($$source: Partial<ListenInfo> = {}) {
         if (!("running" in $$source)) {
@@ -147,6 +153,12 @@ export class ListenInfo {
         }
         if (!("threads" in $$source)) {
             this["threads"] = 0;
+        }
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("gpu" in $$source)) {
+            this["gpu"] = false;
         }
 
         Object.assign(this, $$source);

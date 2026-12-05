@@ -6,9 +6,12 @@ package verseai
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -61,7 +64,8 @@ func (s *Service) DiagnoseListen(modelID string, extra []string) string {
 	if err != nil {
 		return err.Error()
 	}
-	exe, err := engineExe("engine-whisper-cpu", "whisper-server")
+	engine, _ := whisperEngine()
+	exe, err := engineExe(engine, "whisper-server")
 	if err != nil {
 		return err.Error()
 	}
@@ -114,7 +118,15 @@ func (s *Service) RunEngine(name string, args []string) string {
 		return "only whisper-* and llama-* programs from the downloaded engines"
 	}
 	var exe string
-	for _, id := range []string{"engine-whisper-cpu", "engine-llama-vulkan", "engine-llama-cpu"} {
+	dir := ""
+	if len(args) > 0 && strings.HasPrefix(args[0], "@") { // "@whisper-vulkan" picks the engine folder
+		dir, args = args[0][1:], args[1:]
+	}
+	for _, id := range []string{"engine-whisper-vulkan", "engine-whisper-cpu", "engine-llama-vulkan", "engine-llama-cpu"} {
+		m, _ := modelByID(id)
+		if dir != "" && m.File != dir {
+			continue
+		}
 		if p, err := engineExe(id, name); err == nil {
 			exe = p
 			break
@@ -154,4 +166,50 @@ func SaveSample(name string, data []byte) (string, error) {
 		return "", err
 	}
 	return p, os.WriteFile(p, data, 0o644)
+}
+
+var engineDir = regexp.MustCompile(`^whisper-[a-z0-9.-]+$`)
+
+// FetchEngine installs an engine build from this project's own GitHub
+// releases (checksum required) into the AI folder, for testing new engine
+// builds through the developer connection without an app release.
+func FetchEngine(url, sha, dir string) (string, error) {
+	if !strings.HasPrefix(url, "https://github.com/fhcmedia/neoprojector/releases/download/") || !strings.HasSuffix(url, ".zip") {
+		return "", errors.New("only zips from fhcmedia/neoprojector releases")
+	}
+	if !engineDir.MatchString(dir) || len(sha) != 64 {
+		return "", errors.New("dir must be whisper-*, sha256 required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download failed: %s", resp.Status)
+	}
+	tmp := filepath.Join(aiDir(), dir+".zip.part")
+	os.MkdirAll(aiDir(), 0o755)
+	f, err := os.Create(tmp)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), resp.Body)
+	f.Close()
+	defer os.Remove(tmp)
+	if err != nil {
+		return "", err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != strings.ToLower(sha) {
+		return "", fmt.Errorf("checksum mismatch: %s", got)
+	}
+	dest := filepath.Join(aiDir(), dir)
+	if err := unzip(tmp, dest); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("installed %d bytes into %s", n, dest), nil
 }

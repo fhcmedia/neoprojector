@@ -35,7 +35,14 @@ type listener struct {
 	small bool // base-size models do worse with a prompt: they skip the start of the audio
 	done  chan struct{}
 	logs  *tailBuffer
+	// cli mode: whisper-server crashed on this computer, so each phrase runs whisper-cli
+	cli       string
+	modelPath string
+	threads   int
+	cliMu     sync.Mutex
 }
+
+var errCrashed = errors.New("speech server crashed")
 
 // ListenInfo is what Start listening reports back.
 type ListenInfo struct {
@@ -43,6 +50,17 @@ type ListenInfo struct {
 	Model   string `json:"model"`
 	ModelID string `json:"modelId"`
 	Threads int    `json:"threads"`
+	// Mode is "server" (fast, stays loaded) or "cli" (one run per phrase; no live preview)
+	Mode string `json:"mode"`
+	GPU  bool   `json:"gpu"`
+}
+
+// whisperEngine: the graphics-card build when it's downloaded, else the processor build.
+func whisperEngine() (id string, gpu bool) {
+	if m, ok := modelByID("engine-whisper-vulkan"); ok && installed(m) {
+		return m.ID, true
+	}
+	return "engine-whisper-cpu", false
 }
 
 // speechModel: the one asked for if it's installed; otherwise small first (whisper.cpp
@@ -96,7 +114,8 @@ func (s *Service) StartListening(modelID string) (ListenInfo, error) {
 	if err != nil {
 		return ListenInfo{}, err
 	}
-	exe, err := engineExe("engine-whisper-cpu", "whisper-server")
+	engine, gpu := whisperEngine()
+	exe, err := engineExe(engine, "whisper-server")
 	if err != nil {
 		return ListenInfo{}, err
 	}
@@ -104,7 +123,25 @@ func (s *Service) StartListening(modelID string) (ListenInfo, error) {
 	if err != nil {
 		return ListenInfo{}, err
 	}
-	return s.startServer(exe, modelPath, model)
+	info, err := s.startServer(exe, modelPath, model)
+	if errors.Is(err, errCrashed) {
+		// some whisper.cpp builds' server crashes on Windows; whisper-cli from the same folder still works
+		cli, cerr := engineExe(engine, "whisper-cli")
+		if cerr != nil {
+			return ListenInfo{}, err
+		}
+		info, err = s.startCLI(cli, modelPath, model), nil
+	}
+	info.GPU = gpu
+	return info, err
+}
+
+func (s *Service) startCLI(cli, modelPath string, model Model) ListenInfo {
+	s.lmu.Lock()
+	defer s.lmu.Unlock()
+	t := listenThreads(s.Hardware().Cores)
+	s.listen = &listener{model: model, small: model.ID == "whisper-base", done: make(chan struct{}), logs: &tailBuffer{max: 8 << 10}, cli: cli, modelPath: modelPath, threads: t}
+	return ListenInfo{Running: true, Model: model.Name, ModelID: model.ID, Threads: t, Mode: "cli"}
 }
 
 func listenThreads(cores int) int {
@@ -127,12 +164,14 @@ func (s *Service) startServer(exe, modelPath string, model Model) (ListenInfo, e
 		select {
 		case <-l.done: // it died: start again below
 		default:
-			if l.model.ID == model.ID {
-				return ListenInfo{Running: true, Model: l.model.Name, ModelID: l.model.ID, Threads: threads}, nil
+			if l.model.ID == model.ID && l.cli == "" {
+				return ListenInfo{Running: true, Model: l.model.Name, ModelID: l.model.ID, Threads: threads, Mode: "server"}, nil
 			}
 			// another model was picked: swap
-			l.cmd.Process.Kill()
-			<-l.done
+			if l.cmd != nil {
+				l.cmd.Process.Kill()
+				<-l.done
+			}
 			s.listen = nil
 		}
 	}
@@ -156,7 +195,7 @@ func (s *Service) startServer(exe, modelPath string, model Model) (ListenInfo, e
 	for {
 		select {
 		case <-l.done:
-			return ListenInfo{}, fmt.Errorf("speech recognition stopped while loading (exit code %d): %s", cmd.ProcessState.ExitCode(), l.logs.lastN(4))
+			return ListenInfo{}, fmt.Errorf("%w while loading (exit code %d): %s", errCrashed, cmd.ProcessState.ExitCode(), l.logs.lastN(4))
 		default:
 		}
 		if r, err := http.Get(l.url + "/"); err == nil {
@@ -170,7 +209,7 @@ func (s *Service) startServer(exe, modelPath string, model Model) (ListenInfo, e
 		time.Sleep(200 * time.Millisecond)
 	}
 	s.listen = l
-	return ListenInfo{Running: true, Model: model.Name, ModelID: model.ID, Threads: threads}, nil
+	return ListenInfo{Running: true, Model: model.Name, ModelID: model.ID, Threads: threads, Mode: "server"}, nil
 }
 
 // StopListening stops the speech engine and frees its memory.
@@ -179,7 +218,7 @@ func (s *Service) StopListening() {
 	l := s.listen
 	s.listen = nil
 	s.lmu.Unlock()
-	if l != nil && l.cmd.Process != nil {
+	if l != nil && l.cmd != nil && l.cmd.Process != nil {
 		l.cmd.Process.Kill()
 		<-l.done
 	}
@@ -220,6 +259,9 @@ func (s *Service) Transcribe(pcm string, opts TranscribeOptions) (string, error)
 	}
 	if l.small {
 		opts.Prompt = ""
+	}
+	if l.cli != "" {
+		return l.transcribeCLI(raw, opts)
 	}
 	return transcribe(l.url, raw, opts)
 }

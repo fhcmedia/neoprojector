@@ -29,7 +29,7 @@ export type ListenState = {
 }
 
 export type Transcriber = {
-  start: (modelId: string) => Promise<{ model: string }>
+  start: (modelId: string) => Promise<{ model: string; mode?: string; gpu?: boolean }>
   stop: () => Promise<void>
   transcribe: (pcmBase64: string, opts: { language: string; prompt: string }) => Promise<string>
 }
@@ -101,6 +101,7 @@ export class Listener {
   private finals: Float32Array[] = [] // waiting to be recognised, in order
   private finalBusy = false
   private gen = 0 // bumps on stop so late answers are dropped
+  private previews = true
 
   constructor(private engine: Transcriber) {}
 
@@ -123,7 +124,9 @@ export class Listener {
       const dev = saved && (devs.find((d) => d.deviceId === saved.deviceId) || devs.find((d) => d.label === saved.label))
       // open the microphone first: it fails fast, the model takes seconds
       const stream = await openInput(dev ? dev.deviceId : undefined)
-      const { model } = await this.engine.start(getSpeechModel())
+      const { model, mode, gpu } = await this.engine.start(getSpeechModel())
+      // one whisper-cli run per phrase: no preview runs, they'd queue up behind the real ones
+      this.previews = mode !== "cli"
       if (gen !== this.gen) {
         stream.getTracks().forEach((t) => t.stop())
         return
@@ -150,7 +153,7 @@ export class Listener {
       }
       this.set({
         status: "listening",
-        model,
+        model: `${model}${gpu ? " · graphics card" : " · processor"}${mode === "cli" ? " · no live preview" : ""}`,
         input: track?.label || dev?.label || "Default input",
         inputMissing: !!saved && !dev,
       })
@@ -236,7 +239,7 @@ export class Listener {
 
   private async partial() {
     // finals first: never let a partial delay a finished sentence
-    if (this.partialBusy || this.finalBusy || this.finals.length) return
+    if (!this.previews || this.partialBusy || this.finalBusy || this.finals.length) return
     this.partialBusy = true
     const gen = this.gen
     try {

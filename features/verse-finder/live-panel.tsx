@@ -24,7 +24,10 @@ function listener(): Listener {
   const existing = getListener()
   if (existing) return existing
   const l = setListenerEngine({
-      start: async (id) => ({ model: (await VerseAI.StartListening(id)).model }),
+      start: async (id) => {
+        const r = await VerseAI.StartListening(id)
+        return { model: r.model, mode: r.mode, gpu: r.gpu }
+      },
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, opts),
     })

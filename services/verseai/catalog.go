@@ -56,6 +56,8 @@ var Catalog = []Model{
 		URL: "https://github.com/ggml-org/llama.cpp/releases/download/b12847/llama-b12847-bin-win-vulkan-x64.zip", Size: 39401171, SHA256: "f6eb269849e7417fb29236fa54a2ead43f34868ea0a11ed4882cf86086ebd896", License: "MIT", Zip: true},
 	{ID: "engine-llama-cpu", Kind: KindEngine, Name: "llama.cpp (CPU)", Note: "For computers without a usable graphics card", File: "llama-cpu",
 		URL: "https://github.com/ggml-org/llama.cpp/releases/download/b12847/llama-b12847-bin-win-cpu-x64.zip", Size: 25416071, SHA256: "46021d98ce4912079b9aadae88ab24b4980dda3df40d07797e0dc7c9818462c2", License: "MIT", Zip: true},
+	{ID: "engine-whisper-vulkan", Kind: KindEngine, Name: "whisper.cpp (Vulkan)", Note: "Speech to text on the graphics card: much faster than the processor", File: "whisper-vulkan",
+		URL: "https://github.com/fhcmedia/neoprojector/releases/download/whisper-engine-VERSION/whisper-vulkan-VERSION-win-x64.zip", Size: 0, SHA256: "SHA", License: "MIT", Zip: true},
 	{ID: "engine-whisper-cpu", Kind: KindEngine, Name: "whisper.cpp", Note: "Speech to text", File: "whisper-cpu",
 		URL: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip", Size: 9168428, SHA256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b", License: "MIT", Zip: true},
 }

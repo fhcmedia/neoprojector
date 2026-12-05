@@ -70,6 +70,9 @@ func (s *Service) Models() []ModelStatus {
 	defer s.mu.Unlock()
 	out := make([]ModelStatus, 0, len(Catalog))
 	for _, m := range Catalog {
+		if m.Size == 0 { // not published yet (the GPU speech engine can still be installed over the developer connection)
+			continue
+		}
 		st := ModelStatus{Model: m, Installed: installed(m)}
 		if j := s.running[m.ID]; j != nil {
 			st.Downloading, st.Done = true, j.done.Load()
@@ -95,7 +98,7 @@ func (s *Service) Download(id string) error {
 		return errors.New("the AI Verse Finder is available on Windows only")
 	}
 	m, ok := modelByID(id)
-	if !ok {
+	if !ok || m.Size == 0 {
 		return fmt.Errorf("unknown model %q", id)
 	}
 	s.mu.Lock()
