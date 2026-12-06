@@ -62,7 +62,7 @@ var Catalog = []Model{
 		URL: "https://github.com/ggml-org/llama.cpp/releases/download/b12847/llama-b12847-bin-win-cpu-x64.zip", Size: 25416071, SHA256: "46021d98ce4912079b9aadae88ab24b4980dda3df40d07797e0dc7c9818462c2", License: "MIT", Zip: true},
 	{ID: "engine-whisper-vulkan", Kind: KindEngine, Name: "whisper.cpp (Vulkan)", Note: "Speech to text on the graphics card: much faster than the processor", File: "whisper-vulkan",
 		URL: "https://github.com/fhcmedia/neoprojector/releases/download/whisper-engine-v1.9.6/whisper-vulkan-v1.9.6-win-x64.zip", Size: 13727761, SHA256: "24a1c16d1bb1b7c35caf4a21f85fab777883d275d5cb9bac25782ffc34b2c22f", License: "MIT", Zip: true},
-	{ID: "engine-sherpa", Kind: KindEngine, Name: "sherpa-onnx", Note: "Runs GigaAM speech recognition", File: "sherpa-onnx",
+	{ID: "engine-sherpa", Kind: KindEngine, Name: "sherpa-onnx", Note: "Runs GigaAM speech recognition", File: "sherpa-onnx-mt",
 		URL: "https://github.com/fhcmedia/neoprojector/releases/download/sherpa-engine-v2.0.3/sherpa-onnx-v2.0.3-win-x64-mt.zip", Size: 22784472, SHA256: "33cb6e464e09d69c9a229361ea79905dabcab282076a04a6efc06a9bd8e6bdcb", License: "Apache-2.0", Zip: true},
 	{ID: "engine-whisper-cpu", Kind: KindEngine, Name: "whisper.cpp", Note: "Speech to text", File: "whisper-cpu",
 		URL: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip", Size: 9168428, SHA256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b", License: "MIT", Zip: true},
