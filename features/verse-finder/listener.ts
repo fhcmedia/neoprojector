@@ -43,7 +43,7 @@ const GUESS_MS = 20_000 // "reading now?" fades when nothing matches for this lo
 /** a verse found from its words: score (0-1) is how much of it was heard, and how distinctively */
 export const quoteConfidence = (score: number) => Math.round(Math.min(95, 35 + score * 110))
 /** the verses the words being read might be, each with how sure, best first */
-export type QuoteGuess = { at: number; said: string; matches: { key: string; book: string; chapter: number; verse: number; text: string; confidence: number }[] }
+export type QuoteGuess = { at: number; said: string; matches: { key: string; book: string; chapter: number; verse: number; text: string; confidence: number; both?: boolean }[] }
 export function guessFrom(found: QuoteMatch[], said: string, at: number): QuoteGuess | undefined {
   const matches = found.slice(0, 5).map((m, i) => {
     let c = quoteConfidence(m.score)
@@ -56,7 +56,77 @@ export function guessFrom(found: QuoteMatch[], said: string, at: number): QuoteG
 }
 /** heard again, or both said and quoted: more sure */
 const reinforce = (a: number, b: number, both: boolean) => Math.min(99, Math.max(a, b) + (both ? 15 : 7))
-export type QuoteMatch = { book: string; chapter: number; verse: number; text: string; score: number }
+export type QuoteMatch = {
+  book: string
+  chapter: number
+  verse: number
+  text: string
+  score: number
+  /** the verse in Synodal and King James numbering (0: no counterpart) */
+  rstChapter?: number
+  rstVerse?: number
+  kjvChapter?: number
+  kjvVerse?: number
+}
+/** a sermon and its translation read the same verse within this long */
+export const BOTH_MS = 30_000
+export type QuoteFound = { tr: "RST" | "KJV"; found: QuoteMatch[]; at: number }
+/** one verse whatever Bible it was found in */
+const canonKey = (m: QuoteMatch) =>
+  m.kjvChapter && m.kjvVerse ? `${m.book} ${m.kjvChapter}:${m.kjvVerse}` : `${m.book} ${m.chapter}:${m.verse}`
+/** "Reading now?" from the Russian and the English found together: a verse
+ *  both languages read is near certain. `heard` is what was just looked up;
+ *  `earlier` the other language's last finds, which only back up a verse
+ *  heard now (they don't bring back an old one). Numbered as `numbering`. */
+export function fuseGuess(heard: QuoteFound[], earlier: QuoteFound[], said: string, now: number, numbering: "RST" | "KJV"): QuoteGuess | undefined {
+  const byKey = new Map<string, { conf: Partial<Record<"RST" | "KJV", number>>; m: Partial<Record<"RST" | "KJV", QuoteMatch>> }>()
+  const add = (f: QuoteFound, onlyKnown: boolean) => {
+    const g = guessFrom(f.found, said, f.at)
+    g?.matches.forEach((gm, i) => {
+      const m = f.found[i]
+      const k = canonKey(m)
+      if (onlyKnown && !byKey.has(k)) return
+      const e = byKey.get(k) ?? { conf: {}, m: {} }
+      if ((e.conf[f.tr] ?? 0) < gm.confidence) {
+        e.conf[f.tr] = gm.confidence
+        e.m[f.tr] = m
+      }
+      byKey.set(k, e)
+    })
+  }
+  heard.forEach((f) => add(f, false))
+  earlier.filter((f) => now - f.at < BOTH_MS && !heard.some((h) => h.tr === f.tr)).forEach((f) => add(f, true))
+  const matches = [...byKey.values()].map(({ conf, m }) => {
+    const both = conf.RST !== undefined && conf.KJV !== undefined
+    const c = both ? Math.min(99, Math.round(100 - ((100 - conf.RST!) * (100 - conf.KJV!)) / 100) + 5) : (conf.RST ?? conf.KJV)!
+    const shown = m[numbering] ?? (m.RST || m.KJV)!
+    const [chapter, verse] =
+      numbering === "RST" ? [shown.rstChapter || shown.chapter, shown.rstVerse || shown.verse] : [shown.kjvChapter || shown.chapter, shown.kjvVerse || shown.verse]
+    return { key: `${shown.book} ${chapter}:${verse}`, book: shown.book, chapter, verse, text: shown.text, confidence: c, both }
+  })
+  matches.sort((a, b) => b.confidence - a.confidence)
+  return matches.length ? { at: now, said, matches: matches.slice(0, 5) } : undefined
+}
+/** the numbering verses go on screen in: the primary Bible's */
+export function screenNumbering(): "RST" | "KJV" {
+  try {
+    return JSON.parse(localStorage.getItem("neoprojector.bibleTranslations") || "{}").primary === "RST" ? "RST" : "KJV"
+  } catch {
+    return "KJV"
+  }
+}
+const CYR_WORD = /[а-яё]/i
+const LAT_WORD = /[a-z]/i
+/** the Russian words and the English words of a stretch, each for its own Bible */
+export function splitLanguages(text: string): { RST: string; KJV: string } {
+  const ru: string[] = []
+  const en: string[] = []
+  for (const w of text.split(/\s+/)) {
+    if (CYR_WORD.test(w)) ru.push(w)
+    else if (LAT_WORD.test(w)) en.push(w)
+  }
+  return { RST: ru.join(" "), KJV: en.join(" ") }
+}
 export type ListenState = {
   status: "idle" | "starting" | "listening" | "error"
   error?: string
@@ -435,6 +505,7 @@ export class Listener {
   }
 
   clear() {
+    this.lastFound = []
     this.set({ lines: [], partial: "", refs: [], guess: undefined })
   }
 
@@ -703,28 +774,40 @@ export class Listener {
     this.findQuotes(`${prev} ${partial}`, false)
   }
 
-  /** a verse read or quoted without its reference: match the words against the Bible text */
+  /** the last finds in each language, to match the translation to the sermon */
+  private lastFound: QuoteFound[] = []
+
+  /** a verse read or quoted without its reference: match the words against the
+   *  Bible text. Russian words are looked up in the Synodal and English words in
+   *  the King James at the same time; a verse found in both is near certain. */
   private async findQuotes(text: string, final: boolean) {
     if (!quoteFinding.get() || !this.engine.findQuote) return
-    const tr = translationFor(text.slice(-200))
+    const engine = this.engine
+    const l = getLanguage()
+    const parts = splitLanguages(text)
+    const want = (["RST", "KJV"] as const).filter((tr) => (l === "ru" ? tr === "RST" : l === "en" ? tr === "KJV" : true) && parts[tr].split(" ").length >= 4)
+    if (!want.length) return
     const gen = this.gen
     try {
-      const found = await this.engine.findQuote(text, tr)
-      if (gen !== this.gen) return
       const now0 = Date.now()
-      const guess = guessFrom(found, text.slice(-140).trim(), now0)
+      const heard: QuoteFound[] = await Promise.all(want.map(async (tr) => ({ tr, found: await engine.findQuote!(parts[tr], tr), at: now0 })))
+      if (gen !== this.gen) return
+      const earlier = this.lastFound
+      this.lastFound = [...heard.filter((h) => h.found.length), ...earlier.filter((e) => !heard.some((h) => h.tr === e.tr && h.found.length))]
+      const guess = fuseGuess(heard, earlier, text.slice(-140).trim(), now0, screenNumbering())
       if (guess) this.set({ guess })
       else if (this.state.guess && now0 - this.state.guess.at > GUESS_MS) this.set({ guess: undefined })
-      if (!final || !found.length) return
-      const best = found[0]
-      if (best.score < 0.25) return
-      const key = `${best.book} ${best.chapter}:${best.verse}`
+      if (!final || !guess) return
+      const best = guess.matches[0]
+      // one language alone: a clear match (score 0.25 = 63%); both: near certain
+      if (best.confidence < (best.both ? 60 : 63)) return
+      const key = best.key
       const refs = [...this.state.refs]
       const i = refs.findIndex((x) => x.key === key)
       const now = Date.now()
       const said = text.slice(-90).trim()
-      const c = quoteConfidence(best.score)
-      if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said, quoted: true, confidence: reinforce(refs[i].confidence, c, !!refs[i].spoken && !refs[i].quoted) })
+      const c = best.confidence
+      if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said, quoted: true, confidence: best.both ? Math.max(refs[i].confidence, c) : reinforce(refs[i].confidence, c, !!refs[i].spoken && !refs[i].quoted) })
       else refs.push({ book: best.book, chapter: best.chapter, verseStart: best.verse, said, key, text: key, at: now, count: 1, quoted: true, confidence: c })
       refs.sort((a, b) => b.at - a.at)
       this.set({ refs: refs.slice(0, 30) })

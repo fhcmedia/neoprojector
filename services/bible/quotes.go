@@ -2,6 +2,7 @@ package bible
 
 import (
 	"context"
+	"database/sql"
 	"hash/fnv"
 	"math"
 	"sort"
@@ -25,13 +26,22 @@ type QuoteMatch struct {
 	Verse   int64   `json:"verse"`
 	Text    string  `json:"text"`
 	Score   float64 `json:"score"` // share of the verse's word runs heard, 0-1
+	// The same verse in Synodal and in King James numbering (they differ in
+	// the Psalms and a few other chapters), so a verse read in Russian and
+	// its English translation read after it are known to be one verse.
+	// 0 when that Bible has no counterpart (a Psalm title).
+	RstChapter int64 `json:"rstChapter"`
+	RstVerse   int64 `json:"rstVerse"`
+	KjvChapter int64 `json:"kjvChapter"`
+	KjvVerse   int64 `json:"kjvVerse"`
 }
 
 type quoteVerse struct {
 	book           string
 	chapter, verse int64
 	text           string
-	weight         float64 // sum of the weights of its distinct pairs
+	other          [2]int64 // chapter, verse in the other Bible's numbering
+	weight         float64  // sum of the weights of its distinct pairs
 }
 
 type quoteIndex struct {
@@ -111,6 +121,7 @@ func (s *Service) quoteIndex(ctx context.Context, translation string) (*quoteInd
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	s.mapOther(ctx, translation, ix)
 	n := len(ix.verses)
 	for id, hs := range verseHashes {
 		for _, h := range hs {
@@ -161,11 +172,58 @@ func (s *Service) FindQuote(ctx context.Context, text string, translation string
 		if score < 0.12 {
 			continue
 		}
-		out = append(out, QuoteMatch{Book: v.book, Chapter: v.chapter, Verse: v.verse, Text: v.text, Score: score})
+		m := QuoteMatch{Book: v.book, Chapter: v.chapter, Verse: v.verse, Text: v.text, Score: score}
+		if translation == "RST" {
+			m.RstChapter, m.RstVerse, m.KjvChapter, m.KjvVerse = v.chapter, v.verse, v.other[0], v.other[1]
+		} else {
+			m.KjvChapter, m.KjvVerse, m.RstChapter, m.RstVerse = v.chapter, v.verse, v.other[0], v.other[1]
+		}
+		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Score > out[j].Score })
 	if len(out) > maxMatches {
 		out = out[:maxMatches]
 	}
 	return out, nil
+}
+
+// mapOther fills each verse's number in the other Bible (RST <-> KJV) from
+// bible_translation_map. Chapters not in the map are numbered the same.
+func (s *Service) mapOther(ctx context.Context, translation string, ix *quoteIndex) {
+	other := map[string]string{"RST": "KJV", "KJV": "RST"}[translation]
+	type key struct {
+		book      string
+		ch, verse int64
+	}
+	mapped := map[key][2]int64{}
+	inMap := map[key]bool{} // chapters the map covers (verse 0)
+	if other != "" {
+		rows, err := s.db.QueryContext(ctx, `SELECT book, from_chapter, from_verse, to_chapter, to_verse
+			FROM bible_translation_map WHERE from_translation = ? AND to_translation = ?`, translation, other)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var k key
+				var to [2]int64
+				var toCh, toV sql.NullInt64
+				if rows.Scan(&k.book, &k.ch, &k.verse, &toCh, &toV) != nil {
+					continue
+				}
+				if toCh.Valid && toV.Valid {
+					to = [2]int64{toCh.Int64, toV.Int64}
+				}
+				mapped[k] = to
+				inMap[key{k.book, k.ch, 0}] = true
+			}
+		}
+	}
+	for i := range ix.verses {
+		v := &ix.verses[i]
+		k := key{v.book, v.chapter, v.verse}
+		if to, ok := mapped[k]; ok {
+			v.other = to
+		} else if !inMap[key{v.book, v.chapter, 0}] {
+			v.other = [2]int64{v.chapter, v.verse}
+		}
+	}
 }

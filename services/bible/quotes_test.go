@@ -22,6 +22,9 @@ func seeded(t *testing.T) *Service {
 	if err := seed.Seed(db, func(string, int) {}); err != nil {
 		t.Fatal(err)
 	}
+	if err := seed.SeedVersification(db); err != nil {
+		t.Fatal(err)
+	}
 	return New(db)
 }
 
@@ -89,4 +92,33 @@ func itoa(n int64) string {
 		b = append([]byte{byte('0' + n%10)}, b...)
 	}
 	return string(b)
+}
+
+func TestFindQuoteBothNumberings(t *testing.T) {
+	if testing.Short() {
+		t.Skip("seeds the whole Bible")
+	}
+	s := seeded(t)
+	ctx := context.Background()
+	// Synodal Psalm 22:1 is King James Psalm 23:1
+	ru, err := s.FindQuote(ctx, "господь пастырь мой я ни в чем не буду нуждаться", "RST")
+	if err != nil || len(ru) == 0 {
+		t.Fatalf("RST: %v %v", ru, err)
+	}
+	en, err := s.FindQuote(ctx, "the lord is my shepherd i shall not want", "KJV")
+	if err != nil || len(en) == 0 {
+		t.Fatalf("KJV: %v %v", en, err)
+	}
+	r, e := ru[0], en[0]
+	if r.KjvChapter != 23 || r.KjvVerse != 1 || r.RstChapter != r.Chapter {
+		t.Errorf("RST match numbered %+v", r)
+	}
+	if e.RstChapter != r.Chapter || e.RstVerse != r.Verse || e.KjvChapter != 23 {
+		t.Errorf("KJV match numbered %+v, RST was %d:%d", e, r.Chapter, r.Verse)
+	}
+	// John is numbered the same in both
+	j, _ := s.FindQuote(ctx, "for god so loved the world that he gave his only begotten son", "KJV")
+	if len(j) == 0 || j[0].RstChapter != 3 || j[0].RstVerse != 16 {
+		t.Errorf("John 3:16 %+v", j)
+	}
 }

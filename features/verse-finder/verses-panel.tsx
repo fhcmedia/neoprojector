@@ -75,7 +75,14 @@ export function ReadingNow({ guess, onOpen, compact }: { guess?: QuoteGuess; onO
               </div>
             </div>
             <button type="button" onClick={() => onOpen(m.key)} className="min-w-0 flex-1 text-left" title="Open in the Bible tab">
-              <div className="text-xs font-semibold">{m.key}</div>
+              <div className="text-xs font-semibold">
+                {m.key}
+                {m.both && (
+                  <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-px text-[9px] font-bold text-emerald-600 dark:text-emerald-400" title="Read in Russian and in English">
+                    RU+EN
+                  </span>
+                )}
+              </div>
               {!compact && <div className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">{m.text}</div>}
             </button>
             <button

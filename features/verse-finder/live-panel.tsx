@@ -108,7 +108,7 @@ function listener(): Listener {
     }
     if (s.guess && s.guess.at !== lastGuess) {
       lastGuess = s.guess.at
-      ev("guess", { said: s.guess.said, matches: s.guess.matches.map((m) => ({ ref: m.key, text: m.text, confidence: m.confidence })) })
+      ev("guess", { said: s.guess.said, matches: s.guess.matches.map((m) => ({ ref: m.key, text: m.text, confidence: m.confidence, both: !!m.both })) })
     } else if (!s.guess && lastGuess) {
       lastGuess = 0
       ev("guess", null)
