@@ -206,3 +206,43 @@ export function spotRefs(text: string): SpottedRef[] {
 export function refText(r: SpottedRef): string {
   return `${r.book} ${r.chapter}${r.verseStart ? `:${r.verseStart}${r.verseEnd && r.verseEnd !== r.verseStart ? `-${r.verseEnd}` : ""}` : ""}`
 }
+
+// ---------- highlighting ----------
+// refMarks finds where a reference is being said in the words as written
+// (before numbers become digits), so the transcript can highlight it while
+// the preacher is still saying it: "к Галатам вторая глава", "глава 3 стих 16",
+// "John chapter 3 verse 16". Returns [start, end) character ranges.
+const NUM_WORD = `(?:${[...new Set(RU_NUMS.map(([s]) => s))].sort((a, b) => b.length - a.length).join("|")})${END}|${Object.keys(EN_NUMS).sort((a, b) => b.length - a.length).join("|")}`
+const NUM = `(?:\\d{1,3}(?:-?(?:й|ый|ой|ий|я|е|ая|ое))?|(?:${NUM_WORD})(?![а-яёa-z]))`
+const PIECE = `(?:${CH}|${VS}|${NUM}|(?:-|–|—|по|до|through|to|and|и)(?=\\s*(?:\\d|[а-яёa-z])))`
+const BOOK_ANY = BOOKS.map((b) => `(?:${b.re})`).join("|")
+const MARK = new RegExp(
+  [
+    // book name followed by chapter/verse words or numbers
+    `(?:(?:\\d|i{1,3}|${NUM_WORD})\\s+)?${FILLER}(?:${BOOK_ANY})(?![а-яёa-z])(?:${SEP}${PIECE})+`,
+    // "глава 3", "chapter three verse 16", "16 стих"
+    `(?:${CH}|${VS})(?:${SEP}${PIECE})*${SEP}${NUM}(?:${SEP}${PIECE})*`,
+    `${NUM}${SEP}(?:${CH}|${VS})(?:${SEP}${PIECE})*`,
+  ]
+    .map((p) => `(?<![а-яёa-z\\d])(?:${p})`)
+    .join("|"),
+  "gi"
+)
+
+export function refMarks(text: string): [number, number][] {
+  const t = text.toLowerCase().replace(/ё/g, "е")
+  if (t.length !== text.length) return [] // case folding changed lengths: ranges would be off
+  const out: [number, number][] = []
+  MARK.lastIndex = 0
+  for (let m = MARK.exec(t); m; m = MARK.exec(t)) {
+    if (!m[0]) {
+      MARK.lastIndex++
+      continue
+    }
+    let end = m.index + m[0].length
+    while (end > m.index && /[\s,.:;-]/.test(t[end - 1])) end-- // no trailing commas or "and"
+    const s = t.slice(m.index, end).replace(/\s+(?:and|и|to|по|до|through)$/, "")
+    out.push([m.index, m.index + s.length])
+  }
+  return out
+}

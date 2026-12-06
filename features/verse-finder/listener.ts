@@ -37,9 +37,23 @@ export function loneVerse(text: string): { start: number; end: number } | null {
   return start > 0 && start < 200 ? { start, end } : null
 }
 const PENDING_MS = 30_000 // how long a "book chapter" waits for its verse
+const QUOTE_EVERY_MS = 600 // Bible text lookups while words are still coming
+const GUESS_MS = 20_000 // "reading now?" fades when nothing matches for this long
 
-/** a verse found from its words: score is the share of its three-word runs heard */
-export const quoteConfidence = (score: number) => Math.round(Math.min(92, 30 + score * 65))
+/** a verse found from its words: score (0-1) is how much of it was heard, and how distinctively */
+export const quoteConfidence = (score: number) => Math.round(Math.min(95, 35 + score * 110))
+/** the verses the words being read might be, each with how sure, best first */
+export type QuoteGuess = { at: number; said: string; matches: { key: string; book: string; chapter: number; verse: number; text: string; confidence: number }[] }
+export function guessFrom(found: QuoteMatch[], said: string, at: number): QuoteGuess | undefined {
+  const matches = found.slice(0, 5).map((m, i) => {
+    let c = quoteConfidence(m.score)
+    // a near tie with the best (parallel passages): neither is certain
+    if (i === 0 && found[1] && found[1].score > m.score - 0.04) c -= 8
+    if (i > 0) c = Math.min(c, quoteConfidence(found[0].score) - 3)
+    return { key: `${m.book} ${m.chapter}:${m.verse}`, book: m.book, chapter: m.chapter, verse: m.verse, text: m.text, confidence: Math.max(5, c) }
+  })
+  return matches.length ? { at, said, matches } : undefined
+}
 /** heard again, or both said and quoted: more sure */
 const reinforce = (a: number, b: number, both: boolean) => Math.min(99, Math.max(a, b) + (both ? 15 : 7))
 export type QuoteMatch = { book: string; chapter: number; verse: number; text: string; score: number }
@@ -52,6 +66,8 @@ export type ListenState = {
   lines: Line[]
   partial: string
   refs: HeardRef[]
+  /** verses being read right now without a reference, from the Bible text */
+  guess?: QuoteGuess
   level: number // dBFS, live
   speaking: boolean
   busy: boolean // recognition running
@@ -293,6 +309,8 @@ export class Listener {
     if (this.state.status === "starting" || this.state.status === "listening") return
     this.set({ status: "starting", error: undefined })
     const gen = ++this.gen
+    // build the Bible text indexes now, so the first quote lookup is instant
+    if (quoteFinding.get() && this.engine.findQuote) for (const tr of ["RST", "KJV"]) this.engine.findQuote("", tr).catch(() => {})
     try {
       const saved = getSavedAudioInput()
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput")
@@ -383,7 +401,7 @@ export class Listener {
   }
 
   clear() {
-    this.set({ lines: [], partial: "", refs: [] })
+    this.set({ lines: [], partial: "", refs: [], guess: undefined })
   }
 
   // ---------- cutting the audio into stretches ----------
@@ -456,7 +474,10 @@ export class Listener {
     const gen = this.gen
     try {
       const text = await this.engine.transcribe(toBase64(concat(this.seg)), { language: speechLang(), prompt: this.prompt() })
-      if (gen === this.gen && this.seg.length && !isJunk(text)) this.set({ partial: text })
+      if (gen === this.gen && this.seg.length && !isJunk(text)) {
+        this.set({ partial: text })
+        this.quoteSoon(text)
+      }
     } catch {
       // the final will report errors
     } finally {
@@ -479,7 +500,10 @@ export class Listener {
     try {
       const text = await this.engine.transcribe(toBase64(audio), { language: speechLang(), prompt: this.prompt(), draft: true })
       // a line landed meanwhile: this draft repeats it, the next one won't
-      if (gen === this.gen && done === this.finalsDone && !isJunk(text)) this.set({ partial: text })
+      if (gen === this.gen && done === this.finalsDone && !isJunk(text)) {
+        this.set({ partial: text })
+        this.quoteSoon(text)
+      }
     } catch {
       // the final will report errors
     } finally {
@@ -633,19 +657,33 @@ export class Listener {
     const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found }].slice(-MAX_LINES)
     this.set({ lines, refs: refs.slice(0, 30), partial: "" })
     learn(text)
-    this.findQuotes(`${prev} ${text}`)
+    this.findQuotes(`${prev} ${text}`, true)
+  }
+
+  private quoteAt = 0
+  /** look up the words still being spoken too, so a verse being read shows up before the phrase ends */
+  private quoteSoon(partial: string) {
+    if (partial.split(/\s+/).length < 5 || Date.now() - this.quoteAt < QUOTE_EVERY_MS) return
+    this.quoteAt = Date.now()
+    const prev = this.state.lines[this.state.lines.length - 1]?.text || ""
+    this.findQuotes(`${prev} ${partial}`, false)
   }
 
   /** a verse read or quoted without its reference: match the words against the Bible text */
-  private async findQuotes(text: string) {
+  private async findQuotes(text: string, final: boolean) {
     if (!quoteFinding.get() || !this.engine.findQuote) return
     const tr = translationFor(text.slice(-200))
     const gen = this.gen
     try {
       const found = await this.engine.findQuote(text, tr)
-      if (gen !== this.gen || !found.length) return
+      if (gen !== this.gen) return
+      const now0 = Date.now()
+      const guess = guessFrom(found, text.slice(-140).trim(), now0)
+      if (guess) this.set({ guess })
+      else if (this.state.guess && now0 - this.state.guess.at > GUESS_MS) this.set({ guess: undefined })
+      if (!final || !found.length) return
       const best = found[0]
-      if (best.score < 0.2) return
+      if (best.score < 0.25) return
       const key = `${best.book} ${best.chapter}:${best.verse}`
       const refs = [...this.state.refs]
       const i = refs.findIndex((x) => x.key === key)

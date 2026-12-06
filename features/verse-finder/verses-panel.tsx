@@ -4,7 +4,7 @@ import { BookOpenIcon, CheckIcon, MonitorUpIcon, XIcon } from "lucide-react"
 import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import type { AdHocBibleRef } from "@/features/show/show-pane"
 import { cn } from "@/lib/utils"
-import { translationFor, type HeardRef } from "./listener"
+import { translationFor, type HeardRef, type QuoteGuess } from "./listener"
 import { useFloating } from "./floating"
 
 const OPEN_KEY = "neoprojector.verseai.versesOpen"
@@ -44,7 +44,56 @@ const TEXT = { emerald: "text-emerald-600 dark:text-emerald-400", amber: "text-a
 /** Verses heard, in their own panel next to Live sermon: how sure it is (%), the
  *  verse's text, and what the preacher said. Show puts one on screen; with Auto show
  *  on, a verse at or above the chosen % goes up by itself. */
-export function VersesPanel({ open, refs, onOpen, onClose }: { open: boolean; refs: HeardRef[]; onOpen: (ref: string) => void; onClose: () => void }) {
+const GUESS_FRESH_MS = 20_000
+
+/** "Reading now?": the verses the words being read might be, each with how sure
+ *  it is. Found from the Bible text while the preacher is still reading, when
+ *  no reference was said. */
+export function ReadingNow({ guess, onOpen, compact }: { guess?: QuoteGuess; onOpen: (ref: string) => void; compact?: boolean }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 2000)
+    return () => clearInterval(t)
+  }, [])
+  if (!guess || Date.now() - guess.at > GUESS_FRESH_MS) return null
+  const list = guess.matches.slice(0, compact ? 3 : 5)
+  return (
+    <div className="space-y-1 rounded-md border border-primary/30 bg-primary/5 p-2">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-primary">
+        <BookOpenIcon className="size-3" /> Reading now?
+        <span className="ml-auto truncate pl-2 text-[10px] font-normal text-muted-foreground italic">“…{guess.said.slice(-50)}”</span>
+      </div>
+      {list.map((m) => {
+        const t = tone(m.confidence)
+        const ref: HeardRef = { book: m.book, chapter: m.chapter, verseStart: m.verse, verseEnd: m.verse, said: guess.said, key: m.key, text: m.key, at: guess.at, count: 1, quoted: true, confidence: m.confidence }
+        return (
+          <div key={m.key} className="group flex items-start gap-2 rounded px-1 py-0.5 hover:bg-background/60">
+            <div className="w-10 shrink-0 pt-0.5">
+              <div className={cn("text-right text-[11px] font-semibold tabular-nums", TEXT[t])}>{m.confidence}%</div>
+              <div className="mt-0.5 h-1 overflow-hidden rounded bg-muted">
+                <div className={cn("h-full", BAR[t])} style={{ width: `${m.confidence}%` }} />
+              </div>
+            </div>
+            <button type="button" onClick={() => onOpen(m.key)} className="min-w-0 flex-1 text-left" title="Open in the Bible tab">
+              <div className="text-xs font-semibold">{m.key}</div>
+              {!compact && <div className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">{m.text}</div>}
+            </button>
+            <button
+              type="button"
+              onClick={() => showBibleRef(ref)}
+              className="flex shrink-0 items-center gap-1 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground hover:bg-primary/90"
+              title="Put on screen"
+            >
+              <MonitorUpIcon className="size-3" /> Show
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export function VersesPanel({ open, refs, guess, onOpen, onClose }: { open: boolean; refs: HeardRef[]; guess?: QuoteGuess; onOpen: (ref: string) => void; onClose: () => void }) {
   const [mode, setModeState] = useState(getMode)
   const [at, setAtState] = useState(getAt)
   const [asking, setAsking] = useState<{ r: HeardRef; c: number; text: string }>()
@@ -156,6 +205,7 @@ export function VersesPanel({ open, refs, onOpen, onClose }: { open: boolean; re
           </div>
         </div>
         <div className="flex-1 space-y-2 overflow-y-auto p-2">
+          <ReadingNow guess={guess} onOpen={onOpen} />
           {!list.length && <div className="pt-6 text-center text-[11px] text-muted-foreground">Verses the preacher names or reads appear here.</div>}
           {list.map((r, i) => (
             <VerseCard key={r.key} r={r} newest={i === 0} watch={mode !== "off"} at={at} onOpen={onOpen} onAccept={accept} onCandidate={candidate} onDismiss={dismiss} />

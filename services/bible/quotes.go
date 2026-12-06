@@ -3,6 +3,7 @@ package bible
 import (
 	"context"
 	"hash/fnv"
+	"math"
 	"sort"
 	"strings"
 	"unicode"
@@ -10,9 +11,12 @@ import (
 
 // Quote finding for the Live sermon: when the preacher reads or quotes a verse
 // without saying where it is, match the words heard against the Bible text.
-// Every verse of a translation is indexed by its runs of three words; a line
-// that shares two or more such runs with a verse is a quote of it. Runs found
-// in many verses ("и сказал им") say nothing and are skipped.
+// Words are cut to their first five letters, so endings speech recognition
+// gets wrong ("возлюбил"/"возлюбили") still match. Every verse of a
+// translation is indexed by its pairs of neighbouring words; rare pairs weigh
+// more than common ones ("и сказал" says nothing, "единородного сына" a lot).
+// A verse's score is the weight of its pairs heard, so a verse read halfway
+// already shows up, and the few best are returned to choose from.
 
 // QuoteMatch is a verse the words heard come from.
 type QuoteMatch struct {
@@ -27,32 +31,55 @@ type quoteVerse struct {
 	book           string
 	chapter, verse int64
 	text           string
-	runs           int
+	weight         float64 // sum of the weights of its distinct pairs
 }
 
 type quoteIndex struct {
 	verses []quoteVerse
-	runs   map[uint64][]int32
+	pairs  map[uint64][]int32
 }
 
 const (
-	commonRun = 25 // a run in more verses than this is skipped
-	minHits   = 2  // runs a line must share with a verse
+	stemLen    = 5   // letters kept of each word
+	commonPair = 400 // a pair in more verses than this says nothing
+	rarePair   = 40  // a match needs at least one pair rarer than this
+	maxMatches = 5
+	minPairs   = 3  // pairs of words a verse must share with what was heard
+	minWeight  = 14 // and their weight: "о том как" alone is not a quote
 )
 
 func quoteWords(s string) []string {
 	s = strings.ReplaceAll(strings.ToLower(s), "ё", "е")
-	return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	words := strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for i, w := range words {
+		if r := []rune(w); len(r) > stemLen {
+			words[i] = string(r[:stemLen])
+		}
+	}
+	return words
 }
 
-func runHashes(words []string) []uint64 {
+func pairHashes(words []string) []uint64 {
+	seen := map[uint64]bool{}
 	var out []uint64
-	for i := 0; i+3 <= len(words); i++ {
+	for i := 0; i+2 <= len(words); i++ {
 		h := fnv.New64a()
-		h.Write([]byte(words[i] + " " + words[i+1] + " " + words[i+2]))
-		out = append(out, h.Sum64())
+		h.Write([]byte(words[i] + " " + words[i+1]))
+		k := h.Sum64()
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
 	}
 	return out
+}
+
+// weight of a pair found in df verses out of n: rare pairs count more
+func pairWeight(df, n int) float64 {
+	if df == 0 || df > commonPair {
+		return 0
+	}
+	return math.Log(float64(n) / float64(df))
 }
 
 func (s *Service) quoteIndex(ctx context.Context, translation string) (*quoteIndex, error) {
@@ -66,61 +93,79 @@ func (s *Service) quoteIndex(ctx context.Context, translation string) (*quoteInd
 		return nil, err
 	}
 	defer rows.Close()
-	ix := &quoteIndex{runs: map[uint64][]int32{}}
+	ix := &quoteIndex{pairs: map[uint64][]int32{}}
+	var verseHashes [][]uint64
 	for rows.Next() {
 		var v quoteVerse
 		if err := rows.Scan(&v.book, &v.chapter, &v.verse, &v.text); err != nil {
 			return nil, err
 		}
-		hs := runHashes(quoteWords(v.text))
-		v.runs = len(hs)
+		hs := pairHashes(quoteWords(v.text))
 		id := int32(len(ix.verses))
 		ix.verses = append(ix.verses, v)
-		seen := map[uint64]bool{}
+		verseHashes = append(verseHashes, hs)
 		for _, h := range hs {
-			if !seen[h] {
-				seen[h] = true
-				ix.runs[h] = append(ix.runs[h], id)
-			}
+			ix.pairs[h] = append(ix.pairs[h], id)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	n := len(ix.verses)
+	for id, hs := range verseHashes {
+		for _, h := range hs {
+			ix.verses[id].weight += pairWeight(len(ix.pairs[h]), n)
+		}
+	}
 	s.quotes[translation] = ix
 	return ix, nil
 }
 
-// FindQuote returns the verses (at most 3, best first) that the words heard
+// FindQuote returns the verses (at most 5, best first) that the words heard
 // quote, in the given translation ("RST" for Russian, "KJV" for English).
+// Score is 0-1: how much of the verse was heard, raised when what was heard
+// is long and distinctive. Empty text just builds the index (warm-up).
 func (s *Service) FindQuote(ctx context.Context, text string, translation string) ([]QuoteMatch, error) {
 	ix, err := s.quoteIndex(ctx, translation)
 	if err != nil {
 		return nil, err
 	}
-	hits := map[int32]int{}
-	seen := map[uint64]bool{}
-	for _, h := range runHashes(quoteWords(text)) {
-		ids := ix.runs[h]
-		if seen[h] || len(ids) == 0 || len(ids) > commonRun {
+	n := len(ix.verses)
+	got := map[int32]float64{}
+	rare := map[int32]bool{}
+	pairs := map[int32]int{}
+	for _, h := range pairHashes(quoteWords(text)) {
+		ids := ix.pairs[h]
+		w := pairWeight(len(ids), n)
+		if w == 0 {
 			continue
 		}
-		seen[h] = true
 		for _, id := range ids {
-			hits[id]++
+			got[id] += w
+			pairs[id]++
+			if len(ids) <= rarePair {
+				rare[id] = true
+			}
 		}
 	}
 	var out []QuoteMatch
-	for id, n := range hits {
-		if n < minHits {
+	for id, m := range got {
+		if pairs[id] < minPairs || m < minWeight || !rare[id] {
 			continue
 		}
 		v := ix.verses[id]
-		out = append(out, QuoteMatch{Book: v.book, Chapter: v.chapter, Verse: v.verse, Text: v.text, Score: float64(n) / float64(max(1, v.runs))})
+		cover := m / math.Max(v.weight, 1)
+		// a long distinctive stretch heard is telling even if the verse goes on
+		heard := math.Min(1, m/40)
+		score := math.Min(1, 0.65*cover+0.35*heard)
+		if score < 0.12 {
+			continue
+		}
+		out = append(out, QuoteMatch{Book: v.book, Chapter: v.chapter, Verse: v.verse, Text: v.text, Score: score})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Score > out[j].Score })
-	if len(out) > 3 {
-		out = out[:3]
+	if len(out) > maxMatches {
+		out = out[:maxMatches]
 	}
 	return out, nil
 }

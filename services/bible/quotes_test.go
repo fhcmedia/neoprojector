@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"neoprojector/database"
 	"neoprojector/database/seed"
@@ -36,6 +37,11 @@ func TestFindQuote(t *testing.T) {
 		{"притом знаем что любящим бога призванным по его изволению все содействует ко благу", "RST", "Romans 8:28"},
 		{"Господь пастырь мой я ни в чем не буду нуждаться", "RST", "Psalms 22:1"},
 		{"for God so loved the world that he gave his only begotten son", "KJV", "John 3:16"},
+		// misheard endings, only the start of the verse read
+		{"ибо так возлюбили бог мира что отдала сына", "RST", "John 3:16"},
+		{"я сораспят христу и уже не я живу но живет во мне христос", "RST", "Galatians 2:20"},
+		{"the lord is my shepherd i shall not want", "KJV", "Psalms 23:1"},
+		{"in the beginning was the word and the word was with god", "KJV", "John 1:1"},
 	} {
 		got, err := s.FindQuote(ctx, c.said, c.tr)
 		if err != nil {
@@ -51,7 +57,23 @@ func TestFindQuote(t *testing.T) {
 		}
 	}
 	// ordinary sermon talk quotes nothing
-	for _, said := range []string{"Давайте вместе скажем слава Господу, Бог дал нам прекрасное время", "Братья и сестры, откроем наши Библии"} {
+	// timing: a whole Bible built once, then each search is quick
+	if _, err := s.FindQuote(ctx, "", "RST"); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	for i := 0; i < 20; i++ {
+		s.FindQuote(ctx, "ибо так возлюбил бог мир что отдал сына своего единородного дабы всякий верующий", "RST")
+	}
+	if per := time.Since(t0) / 20; per > 30*time.Millisecond {
+		t.Errorf("search took %v", per)
+	}
+	for _, said := range []string{
+		"Давайте вместе скажем слава Господу, Бог дал нам прекрасное время",
+		"Братья и сестры, откроем наши Библии",
+		"and so today I want to talk to you about what it means to follow him every day",
+		"мы сегодня хотим поговорить о том как жить с Богом каждый день",
+	} {
 		if got, _ := s.FindQuote(ctx, said, "RST"); len(got) > 0 {
 			t.Errorf("%q matched %s %d:%d", said, got[0].Book, got[0].Chapter, got[0].Verse)
 		}

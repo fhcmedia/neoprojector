@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { BookOpenIcon, DownloadIcon, EyeIcon, LoaderIcon, Maximize2Icon, MinusIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
 import { SmartPanel, useTextSize } from "./smart-panel"
-import { VersesPanel, getVersesOpen, setVersesOpen } from "./verses-panel"
+import { ReadingNow, VersesPanel, getVersesOpen, setVersesOpen } from "./verses-panel"
 import { useFloating } from "./floating"
+import { refMarks } from "./spot-refs"
 import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import { Service as VerseAI } from "@/bindings/neoprojector/services/verseai"
 import { Service as DevLink } from "@/bindings/neoprojector/services/devlink"
@@ -18,6 +19,25 @@ import { type QuoteMatch, getAutoStart, getLanguage, getListener, setLanguage, s
 // (click one to open it in the Bible tab, then show it as usual).
 // The panel floats over the app without blocking it, and listening keeps
 // going when it's closed.
+
+/** the text with the references being said highlighted ("Иоанна третья глава", "verse 20") */
+function Marked({ text }: { text: string }) {
+  const marks = refMarks(text)
+  if (!marks.length) return <>{text}</>
+  const out: React.ReactNode[] = []
+  let at = 0
+  for (const [a, b] of marks) {
+    if (a > at) out.push(text.slice(at, a))
+    out.push(
+      <mark key={a} className="rounded bg-amber-400/30 px-0.5 font-medium text-foreground">
+        {text.slice(a, b)}
+      </mark>
+    )
+    at = b
+  }
+  if (at < text.length) out.push(text.slice(at))
+  return <>{out}</>
+}
 
 /** asks the Bible tab to show a reference (features/library/library-view listens) */
 const MIN_KEY = "neoprojector.verseai.minimised"
@@ -54,6 +74,7 @@ function listener(): Listener {
   let lastPhrase = 0
   let lastPartial = ""
   let lastLevel = 0
+  let lastGuess = 0
   let lines = 0
   const sent = new Set<string>()
   const ev = (kind: string, data: unknown) => DevLink.Event(kind, JSON.stringify(data)).catch(() => {})
@@ -82,7 +103,14 @@ function listener(): Listener {
     }
     if (s.partial !== lastPartial) {
       lastPartial = s.partial
-      ev("partial", s.partial)
+      ev("partial", s.partial ? { text: s.partial, marks: refMarks(s.partial) } : "")
+    }
+    if (s.guess && s.guess.at !== lastGuess) {
+      lastGuess = s.guess.at
+      ev("guess", { said: s.guess.said, matches: s.guess.matches.map((m) => ({ ref: m.key, text: m.text, confidence: m.confidence })) })
+    } else if (!s.guess && lastGuess) {
+      lastGuess = 0
+      ev("guess", null)
     }
     if (s.lines.length === 0 && lines > 0) {
       lines = 0
@@ -90,13 +118,13 @@ function listener(): Listener {
       ev("clear", null)
     }
     const fresh = s.lines.filter((x) => x.id > lines)
-    for (const x of fresh) ev("line", { text: x.text, refs: x.refs.map((r) => `${r.book} ${r.chapter}${r.verseStart ? `:${r.verseStart}` : ""}${r.verseEnd && r.verseEnd !== r.verseStart ? `-${r.verseEnd}` : ""}`) })
+    for (const x of fresh) ev("line", { text: x.text, marks: refMarks(x.text), refs: x.refs.map((r) => `${r.book} ${r.chapter}${r.verseStart ? `:${r.verseStart}` : ""}${r.verseEnd && r.verseEnd !== r.verseStart ? `-${r.verseEnd}` : ""}`) })
     if (fresh.length) lines = fresh[fresh.length - 1].id
     for (const r of s.refs) {
       const k = `${r.key}@${r.at}`
       if (!sent.has(k)) {
         sent.add(k)
-        ev("ref", { text: r.text, said: r.said })
+        ev("ref", { text: r.text, said: r.said, confidence: r.confidence })
       }
     }
   })
@@ -201,7 +229,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
     const last = s.partial || s.lines[s.lines.length - 1]?.text || (on ? "Listening…" : starting ? "Starting…" : "Not listening")
     return (
       <>
-        <VersesPanel open={false} refs={s.refs} onOpen={openBibleRef} onClose={() => showVerses(false)} />
+        <VersesPanel open={false} refs={s.refs} guess={s.guess} onOpen={openBibleRef} onClose={() => showVerses(false)} />
         <div
           role="dialog"
           aria-label="Live sermon (minimised)"
@@ -235,7 +263,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
 
   return (
     <>
-    <VersesPanel open={verses} refs={s.refs} onOpen={openBibleRef} onClose={() => showVerses(false)} />
+    <VersesPanel open={verses} refs={s.refs} guess={s.guess} onOpen={openBibleRef} onClose={() => showVerses(false)} />
     <div
       role="dialog"
       aria-label="Live sermon"
@@ -374,6 +402,12 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
         </div>
       )}
 
+      {!verses && s.guess && (
+        <div className="border-b border-border/50 px-3 py-2">
+          <ReadingNow guess={s.guess} onOpen={openBibleRef} compact />
+        </div>
+      )}
+
       {!hide.transcript && (
       <div
         ref={scroller}
@@ -391,7 +425,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
         )}
         {s.lines.map((line) => (
           <p key={line.id}>
-            {line.text}
+            <Marked text={line.text} />
             {!hide.tags && line.refs.map((r) => (
               <button
                 key={r.said}
@@ -406,7 +440,11 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
             ))}
           </p>
         ))}
-        {s.partial && !hide.partial && <p className="text-muted-foreground italic">{s.partial}</p>}
+        {s.partial && !hide.partial && (
+          <p className="text-muted-foreground italic">
+            <Marked text={s.partial} />
+          </p>
+        )}
       </div>
       )}
 
