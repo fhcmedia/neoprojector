@@ -2,7 +2,7 @@ import { Component, useEffect, useRef, useState, type ReactNode } from "react"
 import { BookOpenIcon, DownloadIcon, EyeIcon, LoaderIcon, Maximize2Icon, MinusIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
 import { SmartPanel, useTextSize } from "./smart-panel"
 import { ReadingNow, VersesPanel, getVersesOpen, setVersesOpen } from "./verses-panel"
-import { useFloating } from "./floating"
+import { useFloating, vh, vw } from "./floating"
 import { refMarks } from "./spot-refs"
 import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import { Service as VerseAI } from "@/bindings/neoprojector/services/verseai"
@@ -254,8 +254,8 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
   }
   const [size] = useTextSize()
   // drag by the header, resize from any edge; remembered between runs
-  const box = useFloating("neoprojector.verseai.box", () => ({ x: window.innerWidth - 388, y: 56, w: 380, h: window.innerHeight - 64 }), { w: 300, h: 200 })
-  const bar = useFloating("neoprojector.verseai.bar", () => ({ x: window.innerWidth - 388, y: window.innerHeight - 52, w: 380, h: 44 }), { w: 240, h: 44 })
+  const box = useFloating("neoprojector.verseai.box", () => ({ x: vw() - 388, y: 56, w: 380, h: vh() - 64 }), { w: 300, h: 200 })
+  const bar = useFloating("neoprojector.verseai.bar", () => ({ x: vw() - 388, y: vh() - 52, w: 380, h: 44 }), { w: 240, h: 44 })
   const speech = useQuery({
     queryKey: ["verseai", "models"],
     queryFn: () => VerseAI.Models() as unknown as Promise<ModelStatus[]>,

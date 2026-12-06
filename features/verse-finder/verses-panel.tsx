@@ -5,7 +5,7 @@ import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import type { AdHocBibleRef } from "@/features/show/show-pane"
 import { cn } from "@/lib/utils"
 import { translationFor, type HeardRef, type QuoteGuess } from "./listener"
-import { useFloating } from "./floating"
+import { useFloating, vh, vw } from "./floating"
 
 const OPEN_KEY = "neoprojector.verseai.versesOpen"
 export const getVersesOpen = () => localStorage.getItem(OPEN_KEY) !== "0"
@@ -151,7 +151,7 @@ export function VersesPanel({ open, refs, guess, onOpen, onClose }: { open: bool
   }, [asking, accept, skip])
   const list = refs.filter((r) => !dismissed.has(r.key))
   // drag by the header, resize from any edge; remembered between runs
-  const box = useFloating("neoprojector.verseai.versesBox", () => ({ x: window.innerWidth - 396 - 320, y: 56, w: 320, h: window.innerHeight - 64 }), { w: 260, h: 200 })
+  const box = useFloating("neoprojector.verseai.versesBox", () => ({ x: vw() - 396 - 320, y: 56, w: 320, h: vh() - 64 }), { w: 260, h: 200 })
   return (
     <>
       {asking && <AskPopup a={asking} onShow={() => accept(asking.r)} onSkip={skip} />}

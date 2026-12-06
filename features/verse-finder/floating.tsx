@@ -10,8 +10,18 @@ type Dir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw"
 
 const MARGIN = 4
 
+/** the operator UI's zoom (Settings › UI scale): positions inside it are multiplied by it */
+function uiZoom() {
+  const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-zoom"))
+  return z > 0 ? z : 1
+}
+/** the window size in the zoomed UI's own pixels */
+const viewport = () => ({ w: window.innerWidth / uiZoom(), h: window.innerHeight / uiZoom() })
+export const vw = () => viewport().w
+export const vh = () => viewport().h
+
 /** keeps a panel on screen, at least its minimum size and no bigger than the window */
-export function clampRect(r: Rect, min: { w: number; h: number }, view = { w: window.innerWidth, h: window.innerHeight }): Rect {
+export function clampRect(r: Rect, min: { w: number; h: number }, view = viewport()): Rect {
   // window hidden or not laid out yet: keep the panel as it is rather than squash it
   if (!(view.w > min.w + MARGIN * 2) || !(view.h > min.h + MARGIN * 2)) return { ...r, w: Math.max(r.w, min.w), h: Math.max(r.h, min.h) }
   const w = Math.min(Math.max(r.w, min.w), view.w - MARGIN * 2)
@@ -68,7 +78,8 @@ export function useFloating(key: string, initial: () => Rect, min = { w: 260, h:
     const start = live.current
     const sx = e.clientX
     const sy = e.clientY
-    const move = (ev: PointerEvent) => setRect(clampRect(next(ev.clientX - sx, ev.clientY - sy, start), min))
+    const z = uiZoom()
+    const move = (ev: PointerEvent) => setRect(clampRect(next((ev.clientX - sx) / z, (ev.clientY - sy) / z, start), min))
     const up = () => {
       window.removeEventListener("pointermove", move)
       window.removeEventListener("pointerup", up)
