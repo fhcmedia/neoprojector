@@ -59,3 +59,23 @@ describe("a verse read in short pieces", () => {
     expect(texts.at(-1)).toBe("Ибо он взошёл пред ним. Пред Богом как отпрыск. И как росток. Из сухой земли.")
   })
 })
+
+describe("speech language set to English", () => {
+  it("still looks up the Russian verse read", async () => {
+    store.set("neoprojector.verseai.language", "en")
+    const asked: string[] = []
+    const l = new Listener({
+      start: async () => ({ model: "x" }),
+      stop: async () => {},
+      transcribe: async () => "",
+      findQuote: async (_text, tr) => {
+        asked.push(tr)
+        return []
+      },
+    })
+    ;(l as unknown as { addLine: (t: string) => void }).addLine("Ибо мы не имеем здесь постоянного града")
+    await new Promise((r) => setTimeout(r, 0))
+    expect(asked).toContain("RST")
+    store.set("neoprojector.verseai.language", "both")
+  })
+})

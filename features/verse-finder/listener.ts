@@ -134,6 +134,11 @@ export function screenNumbering(): "RST" | "KJV" {
     return "KJV"
   }
 }
+/** John 3:16, looked up when listening starts to prove each Bible's search works */
+const SELF_TEST: Record<string, string> = {
+  RST: "ибо так возлюбил бог мир что отдал сына своего единородного",
+  KJV: "for god so loved the world that he gave his only begotten son",
+}
 const CYR_WORD = /[а-яё]/i
 const LAT_WORD = /[a-z]/i
 /** the Russian words and the English words of a stretch, each for its own Bible */
@@ -406,7 +411,10 @@ export class Listener {
     this.onDiag?.(`verse search: ${quoteFinding.get() ? "on" : "OFF (Settings)"} · language ${getLanguage()} · chapter check ${this.engine.findInChapter ? "yes" : "no"}`)
     if (quoteFinding.get() && this.engine.findQuote)
       for (const tr of ["RST", "KJV"])
-        this.engine.findQuote("", tr).catch((e) => this.onDiag?.(`verse search: ${tr} Bible didn't load: ${e instanceof Error ? e.message : String(e)}`))
+        this.engine
+          .findQuote(SELF_TEST[tr], tr)
+          .then((m) => this.onDiag?.(`verse search self-test ${tr}: ${m[0] ? `${m[0].book} ${m[0].chapter}:${m[0].verse} ${Math.round(m[0].score * 100)}%` : "NOTHING FOUND"}`))
+          .catch((e) => this.onDiag?.(`verse search: ${tr} Bible didn't load: ${e instanceof Error ? e.message : String(e)}`))
     if (this.engine.verseCounts && !this.counts.RST) {
       for (const tr of ["RST", "KJV"] as const)
         this.engine.verseCounts(tr).then((c) => (this.counts[tr] = c)).catch(() => {})
@@ -837,8 +845,10 @@ export class Listener {
   private async findQuotes(text: string, final: boolean, recent = text) {
     if (!quoteFinding.get() || !this.engine.findQuote) return
     const engine = this.engine
-    const l = getLanguage()
-    const langOk = (tr: "RST" | "KJV") => (l === "ru" ? tr === "RST" : l === "en" ? tr === "KJV" : true)
+    // both Bibles whatever the speech language setting says: the letters tell
+    // Russian from English, and a sermon here is often both (the PC was set to
+    // English and skipped every Russian verse read)
+    const langOk = (_tr: "RST" | "KJV") => true
     const words = (t: string) => (t ? t.split(" ").length : 0)
     const parts = splitLanguages(text)
     const want = (["RST", "KJV"] as const).filter((tr) => langOk(tr) && words(parts[tr]) >= 4)
