@@ -39,7 +39,8 @@ export function loneVerse(text: string): { start: number; end: number } | null {
 const PENDING_MS = 30_000 // how long a "book chapter" waits for its verse
 const QUOTE_EVERY_MS = 600 // Bible text lookups while words are still coming
 const GUESS_MS = 20_000 // "reading now?" fades when nothing matches for this long
-const CHAPTER_MS = 180_000 // a chapter named is read from for this long
+const CHAPTER_MS = 600_000 // a chapter named is read from for this long (a verse found in it extends it)
+const RECENT_MS = 20_000 // short phrases heard this recently are searched together
 
 /** a verse found from its words: score (0-1) is how much of it was heard, and how distinctively */
 export const quoteConfidence = (score: number) => Math.round(Math.min(95, 35 + score * 110))
@@ -792,7 +793,16 @@ export class Listener {
     const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found }].slice(-MAX_LINES)
     this.set({ lines, refs: refs.slice(0, 30), partial: "" })
     learn(text)
-    this.findQuotes(`${prev} ${text}`, true, text)
+    this.findQuotes(this.recentText(text), true, text)
+  }
+
+  /** the phrases of the last few seconds, joined: whisper cuts a verse being
+   *  read into short pieces ("Из сухой земли.", "И мы видели его.") */
+  private recentText(now: string) {
+    const t = Date.now()
+    const recent = this.state.lines.filter((x) => t - x.at < RECENT_MS).slice(-6).map((x) => x.text)
+    if (recent[recent.length - 1] !== now) recent.push(now)
+    return recent.join(" ").split(/\s+/).slice(-60).join(" ")
   }
 
   private quoteAt = 0
@@ -801,8 +811,7 @@ export class Listener {
     const inChapter = this.chapterCtx && Date.now() - this.chapterCtx.at < CHAPTER_MS
     if (partial.split(/\s+/).length < (inChapter ? 2 : 5) || Date.now() - this.quoteAt < QUOTE_EVERY_MS) return
     this.quoteAt = Date.now()
-    const prev = this.state.lines[this.state.lines.length - 1]?.text || ""
-    this.findQuotes(`${prev} ${partial}`, false, partial)
+    this.findQuotes(this.recentText(partial), false, partial)
   }
 
   /** the chapter the preacher named last, in the numbering of the language it was said in */
@@ -835,6 +844,8 @@ export class Listener {
         ...inChapter.map(async (tr) => ({ tr, found: await engine.findInChapter!(nowParts[tr], tr, ctx!.book, ctx!.chapter, ctx!.tr), at: now0 })),
       ])
       if (gen !== this.gen) return
+      // still reading from the chapter: keep it
+      if (ctx && heard.some((h, i) => i >= want.length && h.found.length && h.found[0].score >= 0.3)) ctx.at = Date.now()
       const earlier = this.lastFound
       this.lastFound = [...heard.filter((h) => h.found.length), ...earlier.filter((e) => !heard.some((h) => h.tr === e.tr && h.found.length))]
       const guess = fuseGuess(heard, earlier, text.slice(-140).trim(), now0, screenNumbering())

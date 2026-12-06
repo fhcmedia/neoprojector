@@ -40,3 +40,22 @@ describe("a chapter named, then read from without the verse number", () => {
     expect(m.confidence).toBeGreaterThanOrEqual(95)
   })
 })
+
+describe("a verse read in short pieces", () => {
+  it("searches the last few phrases together", async () => {
+    const texts: string[] = []
+    const l = new Listener({
+      start: async () => ({ model: "x" }),
+      stop: async () => {},
+      transcribe: async () => "",
+      findQuote: async (text) => {
+        texts.push(text)
+        return []
+      },
+    })
+    const add = (t: string) => (l as unknown as { addLine: (t: string) => void }).addLine(t)
+    for (const t of ["Ибо он взошёл пред ним.", "Пред Богом как отпрыск.", "И как росток.", "Из сухой земли."]) add(t)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(texts.at(-1)).toBe("Ибо он взошёл пред ним. Пред Богом как отпрыск. И как росток. Из сухой земли.")
+  })
+})

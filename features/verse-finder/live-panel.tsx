@@ -220,6 +220,12 @@ export function LiveSermonButton() {
           <LivePanel l={l} onClose={() => setOpen(false)} />
         </PanelGuard>
       )}
+      {/* panel closed while listening: verses still pop up to approve */}
+      {!open && on && s && (
+        <PanelGuard onClose={() => {}}>
+          <VersesPanel open={false} refs={s.refs} guess={s.guess} onOpen={openBibleRef} onClose={() => {}} />
+        </PanelGuard>
+      )}
     </>
   )
 }
