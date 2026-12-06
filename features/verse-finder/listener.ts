@@ -68,9 +68,10 @@ const CLIMB_LOCK_MS = 5 * 60_000 // after dropping, stay down at least this long
 // things whisper "hears" in silence or music
 const JUNK = [
   /продолжение следует/i, /субтитр/i, /редактор/i, /спасибо за просмотр/i, /подписывайтесь/i,
-  /thank you for watching/i, /^[\s\p{P}]*(you|thank you|bye)[\s\p{P}]*$/iu, /^[\s\p{P}]*$/u, /^\[.*\]$/, /^\(.*\)$/, /amara\.org/i, /dimatorzok/i,
+  /thank you for watching/i, /^[\s\p{P}]*(you|thank you|bye)[\s\p{P}]*$/iu, /^\[.*\]$/, /^\(.*\)$/, /amara\.org/i, /dimatorzok/i,
+  /^[^\p{L}]*$/u, // no letters at all: "?", "3.", "3. ?" (whisper on noise)
 ]
-const isJunk = (t: string) => JUNK.some((r) => r.test(t.trim()))
+export const isJunk = (t: string) => JUNK.some((r) => r.test(t.trim()))
 
 const LANG_KEY = "neoprojector.verseai.language"
 // "auto" made whisper guess the language of every short stretch (French,

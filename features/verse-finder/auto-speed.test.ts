@@ -114,3 +114,11 @@ describe("smart learning", () => {
     expect(prompt).toContain("Василий")
   })
 })
+
+describe("junk lines", () => {
+  it("drops lines without letters, keeps real ones", async () => {
+    const { isJunk } = await import("./listener")
+    for (const t of ["?", "3.", "3. ?", " … ", "1, 2, 3"]) expect(isJunk(t)).toBe(true)
+    for (const t of ["Иоанна 3:16", "Кто не ходит во свете?", "Amen."]) expect(isJunk(t)).toBe(false)
+  })
+})
