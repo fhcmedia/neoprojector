@@ -14,6 +14,20 @@ import * as database$0 from "../../database/models.js";
 import * as $models from "./models.js";
 
 /**
+ * FindInChapter is the verse finder's second check, for when the preacher
+ * named a chapter ("Isaiah chapter 53") and then reads from it without the
+ * verse number: the words of one phrase are matched against that chapter's
+ * verses only, so a few words are enough ("Who has believed our message?" is
+ * Isaiah 53:1). chapterIn is the Bible whose numbering the chapter was said
+ * in (it differs from translation's in the Psalms). Best first, at most 3.
+ */
+export function FindInChapter(text: string, translation: string, book: string, chapter: number, chapterIn: string): $CancellablePromise<$models.QuoteMatch[]> {
+    return $Call.ByID(4175920103, text, translation, book, chapter, chapterIn).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
  * FindQuote returns the verses (at most 5, best first) that the words heard
  * quote, in the given translation ("RST" for Russian, "KJV" for English).
  * Score is 0-1: how much of the verse was heard, raised when what was heard

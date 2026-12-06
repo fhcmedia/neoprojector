@@ -39,6 +39,7 @@ export function loneVerse(text: string): { start: number; end: number } | null {
 const PENDING_MS = 30_000 // how long a "book chapter" waits for its verse
 const QUOTE_EVERY_MS = 600 // Bible text lookups while words are still coming
 const GUESS_MS = 20_000 // "reading now?" fades when nothing matches for this long
+const CHAPTER_MS = 180_000 // a chapter named is read from for this long
 
 /** a verse found from its words: score (0-1) is how much of it was heard, and how distinctively */
 export const quoteConfidence = (score: number) => Math.round(Math.min(95, 35 + score * 110))
@@ -165,6 +166,8 @@ export type Transcriber = {
   installed?: () => Promise<string[]>
   /** verses the words heard quote (Bible text match) */
   findQuote?: (text: string, translation: string) => Promise<QuoteMatch[]>
+  /** the second check: one phrase against the verses of the chapter the preacher named */
+  findInChapter?: (text: string, translation: string, book: string, chapter: number, chapterIn: string) => Promise<QuoteMatch[]>
   /** verses in each chapter of each book (index 0 = chapter 1), to check a reference heard */
   verseCounts?: (translation: string) => Promise<Record<string, number[] | undefined>>
   stop: () => Promise<void>
@@ -524,6 +527,7 @@ export class Listener {
 
   clear() {
     this.lastFound = []
+    this.chapterCtx = undefined
     this.set({ lines: [], partial: "", refs: [], guess: undefined })
   }
 
@@ -774,6 +778,8 @@ export class Listener {
     const lastChapter = [...found].reverse().find((r) => !r.verseStart)
     if (lastChapter) this.pending = { ...lastChapter, at: now }
     else if (found.some((r) => r.verseStart)) this.pending = undefined
+    // the chapter being read from: its verses get the second check
+    for (const r of found) if (r.chapter) this.chapterCtx = { book: r.book, chapter: r.chapter, tr: translationFor(r.said), at: now }
     const isJoined = joined.length > refsHere.length
     for (const r of found) {
       const key = refText(r)
@@ -786,35 +792,48 @@ export class Listener {
     const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found }].slice(-MAX_LINES)
     this.set({ lines, refs: refs.slice(0, 30), partial: "" })
     learn(text)
-    this.findQuotes(`${prev} ${text}`, true)
+    this.findQuotes(`${prev} ${text}`, true, text)
   }
 
   private quoteAt = 0
   /** look up the words still being spoken too, so a verse being read shows up before the phrase ends */
   private quoteSoon(partial: string) {
-    if (partial.split(/\s+/).length < 5 || Date.now() - this.quoteAt < QUOTE_EVERY_MS) return
+    const inChapter = this.chapterCtx && Date.now() - this.chapterCtx.at < CHAPTER_MS
+    if (partial.split(/\s+/).length < (inChapter ? 2 : 5) || Date.now() - this.quoteAt < QUOTE_EVERY_MS) return
     this.quoteAt = Date.now()
     const prev = this.state.lines[this.state.lines.length - 1]?.text || ""
-    this.findQuotes(`${prev} ${partial}`, false)
+    this.findQuotes(`${prev} ${partial}`, false, partial)
   }
 
+  /** the chapter the preacher named last, in the numbering of the language it was said in */
+  private chapterCtx?: { book: string; chapter: number; tr: "RST" | "KJV"; at: number }
   /** the last finds in each language, to match the translation to the sermon */
   private lastFound: QuoteFound[] = []
 
   /** a verse read or quoted without its reference: match the words against the
    *  Bible text. Russian words are looked up in the Synodal and English words in
    *  the King James at the same time; a verse found in both is near certain. */
-  private async findQuotes(text: string, final: boolean) {
+  private async findQuotes(text: string, final: boolean, recent = text) {
     if (!quoteFinding.get() || !this.engine.findQuote) return
     const engine = this.engine
     const l = getLanguage()
+    const langOk = (tr: "RST" | "KJV") => (l === "ru" ? tr === "RST" : l === "en" ? tr === "KJV" : true)
+    const words = (t: string) => (t ? t.split(" ").length : 0)
     const parts = splitLanguages(text)
-    const want = (["RST", "KJV"] as const).filter((tr) => (l === "ru" ? tr === "RST" : l === "en" ? tr === "KJV" : true) && parts[tr].split(" ").length >= 4)
-    if (!want.length) return
+    const want = (["RST", "KJV"] as const).filter((tr) => langOk(tr) && words(parts[tr]) >= 4)
+    // the chapter named a moment ago: the newest words against its verses only,
+    // so a couple of words read from it are enough
+    const ctx = this.chapterCtx && Date.now() - this.chapterCtx.at < CHAPTER_MS && engine.findInChapter ? this.chapterCtx : undefined
+    const nowParts = splitLanguages(recent)
+    const inChapter = ctx ? (["RST", "KJV"] as const).filter((tr) => langOk(tr) && words(nowParts[tr]) >= 2) : []
+    if (!want.length && !inChapter.length) return
     const gen = this.gen
     try {
       const now0 = Date.now()
-      const heard: QuoteFound[] = await Promise.all(want.map(async (tr) => ({ tr, found: await engine.findQuote!(parts[tr], tr), at: now0 })))
+      const heard: QuoteFound[] = await Promise.all([
+        ...want.map(async (tr) => ({ tr, found: await engine.findQuote!(parts[tr], tr), at: now0 })),
+        ...inChapter.map(async (tr) => ({ tr, found: await engine.findInChapter!(nowParts[tr], tr, ctx!.book, ctx!.chapter, ctx!.tr), at: now0 })),
+      ])
       if (gen !== this.gen) return
       const earlier = this.lastFound
       this.lastFound = [...heard.filter((h) => h.found.length), ...earlier.filter((e) => !heard.some((h) => h.tr === e.tr && h.found.length))]

@@ -143,3 +143,47 @@ func TestVerseCounts(t *testing.T) {
 		}
 	}
 }
+
+// "Isaiah chapter 53" said, then verse 1 read in Russian and English without its number
+func TestFindInChapter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("seeds the whole Bible")
+	}
+	s := seeded(t)
+	ctx := context.Background()
+	for _, c := range []struct {
+		said, tr, book string
+		ch             int64
+		in, want       string
+	}{
+		{"Кто поверил?", "RST", "Isaiah", 53, "KJV", "Isaiah 53:1"},
+		{"Who has believed our message?", "KJV", "Isaiah", 53, "KJV", "Isaiah 53:1"},
+		{"Кто может поверить?", "RST", "Isaiah", 53, "KJV", "Isaiah 53:1"},
+		{"by his stripes we are healed", "KJV", "Isaiah", 53, "KJV", "Isaiah 53:5"},
+		{"но он изъязвлен был за грехи наши", "RST", "Isaiah", 53, "RST", "Isaiah 53:5"},
+		// chapter said in Russian (Psalm 22), read in English (KJV Psalm 23)
+		{"the lord is my shepherd", "KJV", "Psalms", 22, "RST", "Psalms 23:1"},
+		// sermon talk between the verses
+		{"Ученики, которые были, они слушали.", "RST", "Isaiah", 53, "KJV", ""},
+		{"Есть тело моё.", "RST", "Isaiah", 53, "KJV", ""},
+	} {
+		got, err := s.FindInChapter(ctx, c.said, c.tr, c.book, c.ch, c.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := ""
+		if len(got) > 0 {
+			ref = got[0].Book + " " + itoa(got[0].Chapter) + ":" + itoa(got[0].Verse)
+		}
+		if ref != c.want {
+			t.Errorf("%q: got %q, want %q", c.said, ref, c.want)
+		}
+	}
+	t0 := time.Now()
+	for i := 0; i < 100; i++ {
+		s.FindInChapter(ctx, "who has believed our message and to whom is the arm of the lord revealed", "KJV", "Isaiah", 53, "RST")
+	}
+	if per := time.Since(t0) / 100; per > 5*time.Millisecond {
+		t.Errorf("chapter search took %v", per)
+	}
+}
