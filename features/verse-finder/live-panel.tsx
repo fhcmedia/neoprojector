@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { Component, useEffect, useRef, useState, type ReactNode } from "react"
 import { BookOpenIcon, DownloadIcon, EyeIcon, LoaderIcon, Maximize2Icon, MinusIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
 import { SmartPanel, useTextSize } from "./smart-panel"
 import { ReadingNow, VersesPanel, getVersesOpen, setVersesOpen } from "./verses-panel"
@@ -131,6 +131,49 @@ function listener(): Listener {
   return l
 }
 
+// any error in the panel shows here (and in the developer log) instead of the panel silently not opening
+const LAYOUT_KEYS = ["neoprojector.verseai.box", "neoprojector.verseai.bar", "neoprojector.verseai.versesBox", MIN_KEY, HIDE_KEY]
+class PanelGuard extends Component<{ children: ReactNode; onClose: () => void }, { error?: Error }> {
+  state: { error?: Error } = {}
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+  componentDidCatch(error: Error, info: { componentStack?: string | null }) {
+    DevLink.Log(`live panel error: ${error?.message || error} ${(info.componentStack || "").slice(0, 400)}`).catch(() => {})
+  }
+  render() {
+    if (!this.state.error) return this.props.children
+    return (
+      <div role="alert" className="fixed top-14 right-2 z-50 w-[380px] space-y-2 rounded-lg border border-amber-500/40 bg-background p-3 text-xs shadow-2xl">
+        <div className="font-medium">Live sermon couldn't open</div>
+        <div className="break-words text-muted-foreground">{String(this.state.error.message || this.state.error)}</div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground"
+            onClick={() => {
+              LAYOUT_KEYS.forEach((k) => localStorage.removeItem(k))
+              this.setState({ error: undefined })
+            }}
+          >
+            Reset panel and try again
+          </button>
+          <button type="button" className="rounded-md border border-border/60 px-3 py-1.5" onClick={this.props.onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    )
+  }
+}
+
+// errors anywhere in the app go to the developer log too
+if (typeof window !== "undefined" && !(window as unknown as { __npErr?: boolean }).__npErr) {
+  ;(window as unknown as { __npErr?: boolean }).__npErr = true
+  window.addEventListener("error", (e) => DevLink.Log(`js error: ${e.message} @ ${e.filename}:${e.lineno}`).catch(() => {}))
+  window.addEventListener("unhandledrejection", (e) => DevLink.Log(`js rejection: ${String((e.reason as Error)?.message || e.reason).slice(0, 300)}`).catch(() => {}))
+}
+
 let autoStarted = false // once per launch: a Stop press stays stopped
 
 export function LiveSermonButton() {
@@ -169,7 +212,11 @@ export function LiveSermonButton() {
         {on && <span className="absolute top-3 right-3 h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />}
         {s?.status === "error" && <span className="absolute top-3 right-3 h-1.5 w-1.5 rounded-full bg-amber-500" />}
       </button>
-      {open && <LivePanel l={l} onClose={() => setOpen(false)} />}
+      {open && (
+        <PanelGuard onClose={() => setOpen(false)}>
+          <LivePanel l={l} onClose={() => setOpen(false)} />
+        </PanelGuard>
+      )}
     </>
   )
 }

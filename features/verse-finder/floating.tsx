@@ -12,6 +12,8 @@ const MARGIN = 4
 
 /** keeps a panel on screen, at least its minimum size and no bigger than the window */
 export function clampRect(r: Rect, min: { w: number; h: number }, view = { w: window.innerWidth, h: window.innerHeight }): Rect {
+  // window hidden or not laid out yet: keep the panel as it is rather than squash it
+  if (!(view.w > min.w + MARGIN * 2) || !(view.h > min.h + MARGIN * 2)) return { ...r, w: Math.max(r.w, min.w), h: Math.max(r.h, min.h) }
   const w = Math.min(Math.max(r.w, min.w), view.w - MARGIN * 2)
   const h = Math.min(Math.max(r.h, min.h), view.h - MARGIN * 2)
   const x = Math.min(Math.max(r.x, MARGIN), view.w - w - MARGIN)
