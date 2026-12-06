@@ -79,8 +79,14 @@ func Check(ctx context.Context, current string) (*Info, error) {
 		// the releases/latest page redirect costs no API quota (60 an hour per address,
 		// shared by every machine behind the church's internet); only call the API
 		// when that page names a newer version
-		if tag, perr := latestTag(ctx); perr == nil && semver.IsValid(tag) && semver.Compare(tag, cur) <= 0 {
+		tag, perr := latestTag(ctx)
+		if perr == nil && semver.IsValid(tag) && semver.Compare(tag, cur) <= 0 {
 			return nil, nil
+		}
+		if perr == nil && semver.IsValid(tag) {
+			if info, derr := fromDownloads(ctx, tag); derr == nil {
+				return info, nil
+			}
 		}
 		rel, err = fetchLatest(ctx)
 	}
@@ -122,6 +128,40 @@ func evaluate(rel *ghRelease, cur, suffix string) (*Info, error) {
 }
 
 const latestPage = "https://github.com/fhcmedia/neoprojector/releases/latest"
+
+var downloadBase = "https://github.com/fhcmedia/neoprojector/releases/download/"
+
+// fromDownloads builds the update from the release's files alone, without the
+// API: the zip and the .sha256 the release workflow publishes beside it. The API
+// allows 60 calls an hour per internet address, and the church PC ran out
+// (403) checking every minute.
+func fromDownloads(ctx context.Context, tag string) (*Info, error) {
+	suffix, err := assetSuffix()
+	if err != nil {
+		return nil, err
+	}
+	ver := strings.TrimPrefix(tag, "v")
+	name := "neoprojector-" + ver + suffix
+	url := downloadBase + tag + "/" + name
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+".sha256", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("checksum: %s", resp.Status)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	digest := strings.ToLower(strings.Fields(string(body) + " ")[0])
+	if len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" {
+		return nil, fmt.Errorf("checksum file for %s is malformed", name)
+	}
+	return &Info{Version: ver, Asset: name, URL: url, SHA256: digest}, nil
+}
 
 // latestTag reads the newest stable release tag from where the releases/latest
 // page redirects (…/releases/tag/v0.1.52), without the API.
@@ -262,6 +302,16 @@ func (p *Poller) Check(ctx context.Context, current string) (*Info, error) {
 	if semver.Prerelease(cur) != "" {
 		return Check(ctx, current)
 	}
+	// no API call while nothing is newer, and none at all when the release has its
+	// .sha256 beside the zip (the API's 60 an hour ran out checking every minute)
+	if tag, err := latestTag(ctx); err == nil && semver.IsValid(tag) {
+		if semver.Compare(tag, cur) <= 0 {
+			return nil, nil
+		}
+		if info, err := fromDownloads(ctx, tag); err == nil {
+			return info, nil
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseAPI, nil)
 	if err != nil {
 		return nil, err
@@ -319,7 +369,11 @@ func download(ctx context.Context, info *Info, progress func(pct int)) (string, 
 	name := f.Name()
 
 	h := sha256.New()
-	pw := &progressWriter{total: info.Size, fn: progress}
+	total := info.Size
+	if total <= 0 {
+		total = resp.ContentLength // updates found without the API carry no size
+	}
+	pw := &progressWriter{total: total, fn: progress}
 	if _, err := io.Copy(io.MultiWriter(f, h, pw), resp.Body); err != nil {
 		f.Close()
 		return name, err

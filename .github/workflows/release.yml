@@ -295,6 +295,19 @@ jobs:
               cp "artifacts/neoprojector-${VERSION}-${f}" "artifacts/neoprojector-${f}"
             fi
           done
+      # A .sha256 beside each versioned asset: the app's updater checks these
+      # (plain downloads) instead of the release API, which allows only 60
+      # calls an hour per internet address.
+      - name: Add checksum files
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          for f in neoprojector-${VERSION}-*; do
+            sha256sum "$f" | cut -d' ' -f1 > "$f.sha256"
+          done
+          ls -la
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
