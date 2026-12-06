@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { BookOpenIcon, DownloadIcon, LoaderIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
+import { BookOpenIcon, DownloadIcon, EyeIcon, LoaderIcon, Maximize2Icon, MinusIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
 import { SmartPanel, useTextSize } from "./smart-panel"
 import { VersesPanel, getVersesOpen, setVersesOpen } from "./verses-panel"
 import { Service as Bible } from "@/bindings/neoprojector/services/bible"
@@ -19,6 +19,17 @@ import { type QuoteMatch, getAutoStart, getLanguage, getListener, setLanguage, s
 // going when it's closed.
 
 /** asks the Bible tab to show a reference (features/library/library-view listens) */
+const MIN_KEY = "neoprojector.verseai.minimised"
+const HIDE_KEY = "neoprojector.verseai.hidden"
+type Part = "status" | "transcript" | "partial" | "tags" | "footer"
+const PARTS: [Part, string][] = [
+  ["status", "Input level & speed"],
+  ["transcript", "Transcript"],
+  ["partial", "Live grey text"],
+  ["tags", "Verse tags in the text"],
+  ["footer", "Save / Clear buttons"],
+]
+
 export function openBibleRef(text: string) {
   window.dispatchEvent(new CustomEvent("neoprojector:open-bible-ref", { detail: text }))
 }
@@ -140,6 +151,26 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
   const [audio, setAudio] = useState(false)
   const [smart, setSmart] = useState(false)
   const [verses, setVerses] = useState(getVersesOpen)
+  // minimise to a small bar, and hide the parts the operator doesn't want
+  const [min, setMinState] = useState(() => localStorage.getItem(MIN_KEY) === "1")
+  const setMin = (on: boolean) => {
+    setMinState(on)
+    localStorage.setItem(MIN_KEY, on ? "1" : "0")
+  }
+  const [hide, setHideState] = useState<Partial<Record<Part, boolean>>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(HIDE_KEY) || "{}")
+    } catch {
+      return {}
+    }
+  })
+  const toggleHide = (k: Part) =>
+    setHideState((h) => {
+      const next = { ...h, [k]: !h[k] }
+      localStorage.setItem(HIDE_KEY, JSON.stringify(next))
+      return next
+    })
+  const [eye, setEye] = useState(false)
   const showVerses = (on: boolean) => {
     setVerses(on)
     setVersesOpen(on)
@@ -162,13 +193,46 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
   const starting = s.status === "starting"
   const pct = Math.max(0, Math.min(100, ((s.level + 60) / 60) * 100))
 
+  if (min) {
+    const last = s.partial || s.lines[s.lines.length - 1]?.text || (on ? "Listening…" : starting ? "Starting…" : "Not listening")
+    return (
+      <>
+        <VersesPanel open={false} refs={s.refs} onOpen={openBibleRef} onClose={() => showVerses(false)} />
+        <div role="dialog" aria-label="Live sermon (minimised)" className="fixed right-2 bottom-2 z-40 flex w-[380px] items-center gap-2 rounded-lg border border-border/60 bg-background px-3 py-2 shadow-2xl">
+          <span className={cn("size-2 shrink-0 rounded-full", on ? "animate-pulse bg-red-500" : starting ? "bg-amber-500" : "bg-muted-foreground/40")} />
+          <span className={cn("min-w-0 flex-1 truncate text-xs", s.partial && "text-muted-foreground italic")}>{last}</span>
+          {s.refs.length > 0 && (
+            <button type="button" onClick={() => { setMin(false); showVerses(true) }} className="flex items-center gap-1 rounded px-1.5 text-[11px] text-primary hover:bg-primary/10" title="Verses heard">
+              <BookOpenIcon className="size-3" /> {s.refs.length}
+            </button>
+          )}
+          {on || starting ? (
+            <button type="button" onClick={() => l.stop()} className="rounded p-1 text-red-500 hover:bg-muted" aria-label="Stop listening" title="Stop listening">
+              <SquareIcon className="size-3" />
+            </button>
+          ) : (
+            <button type="button" onClick={() => l.start()} className="rounded p-1 text-primary hover:bg-muted" aria-label="Start listening" title="Start listening">
+              <MicIcon className="size-3.5" />
+            </button>
+          )}
+          <button type="button" onClick={() => setMin(false)} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Expand" title="Expand">
+            <Maximize2Icon className="size-3.5" />
+          </button>
+        </div>
+      </>
+    )
+  }
+
   return (
     <>
     <VersesPanel open={verses} refs={s.refs} onOpen={openBibleRef} onClose={() => showVerses(false)} />
     <div
       role="dialog"
       aria-label="Live sermon"
-      className="fixed top-14 right-2 bottom-2 z-40 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl"
+      className={cn(
+        "fixed top-14 right-2 z-40 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl",
+        !hide.transcript && "bottom-2"
+      )}
     >
       <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
         <MicIcon className="size-4" />
@@ -186,6 +250,25 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
           <option value="en">English</option>
           <option value="both">RU + EN</option>
         </select>
+        <div className="relative">
+          <button type="button" onClick={() => setEye((e) => !e)} aria-label="Show or hide parts" title="Show or hide parts" className={cn("rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground", eye && "bg-muted text-foreground")}>
+            <EyeIcon className="size-4" />
+          </button>
+          {eye && (
+            <div className="absolute top-8 right-0 z-50 w-48 space-y-1 rounded-md border border-border/60 bg-background p-2 shadow-xl">
+              <div className="pb-1 text-[10px] text-muted-foreground">Show</div>
+              {PARTS.map(([k, label]) => (
+                <label key={k} className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={!hide[k]} onChange={() => toggleHide(k)} className="accent-primary" />
+                  {label}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+        <button type="button" onClick={() => setMin(true)} aria-label="Minimise" title="Minimise to a small bar" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+          <MinusIcon className="size-4" />
+        </button>
         <button type="button" onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground">
           <XIcon className="size-4" />
         </button>
@@ -242,7 +325,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
             <BookOpenIcon className="size-3.5" /> Verses{s.refs.length ? ` (${s.refs.length})` : ""}
           </button>
         </div>
-        {on && (
+        {on && !hide.status && (
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px] text-muted-foreground">
               <span className="truncate">{s.input}</span>
@@ -282,6 +365,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
         </div>
       )}
 
+      {!hide.transcript && (
       <div
         ref={scroller}
         onScroll={(e) => {
@@ -299,7 +383,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
         {s.lines.map((line) => (
           <p key={line.id}>
             {line.text}
-            {line.refs.map((r) => (
+            {!hide.tags && line.refs.map((r) => (
               <button
                 key={r.said}
                 type="button"
@@ -313,10 +397,11 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
             ))}
           </p>
         ))}
-        {s.partial && <p className="text-muted-foreground italic">{s.partial}</p>}
+        {s.partial && !hide.partial && <p className="text-muted-foreground italic">{s.partial}</p>}
       </div>
+      )}
 
-      {s.lines.length > 0 && (
+      {s.lines.length > 0 && !hide.transcript && !hide.footer && (
         <div className="flex justify-end gap-3 border-t border-border/50 px-3 py-1.5">
           <button type="button" onClick={() => saveTranscript(s.lines)} className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground">
             <DownloadIcon className="size-3" /> Save transcript
