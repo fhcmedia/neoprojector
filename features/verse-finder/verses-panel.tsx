@@ -5,6 +5,7 @@ import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import type { AdHocBibleRef } from "@/features/show/show-pane"
 import { cn } from "@/lib/utils"
 import { translationFor, type HeardRef } from "./listener"
+import { useFloating } from "./floating"
 
 const OPEN_KEY = "neoprojector.verseai.versesOpen"
 export const getVersesOpen = () => localStorage.getItem(OPEN_KEY) !== "0"
@@ -100,18 +101,22 @@ export function VersesPanel({ open, refs, onOpen, onClose }: { open: boolean; re
     }
   }, [asking, accept, skip])
   const list = refs.filter((r) => !dismissed.has(r.key))
+  // drag by the header, resize from any edge; remembered between runs
+  const box = useFloating("neoprojector.verseai.versesBox", () => ({ x: window.innerWidth - 396 - 320, y: 56, w: 320, h: window.innerHeight - 64 }), { w: 260, h: 200 })
   return (
     <>
       {asking && <AskPopup a={asking} onShow={() => accept(asking.r)} onSkip={skip} />}
       <div
         role="dialog"
         aria-label="Verses heard"
+        style={box.style}
         className={cn(
-          "fixed top-14 right-[396px] bottom-2 z-40 flex w-[320px] flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl",
+          "fixed z-40 flex flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl",
           !open && "hidden"
         )}
       >
-        <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
+        {box.resizers}
+        <div {...box.handle} className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
           <BookOpenIcon className="size-4 text-primary" />
           <div className="flex-1 text-sm font-medium">Verses heard</div>
           <button type="button" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Close">

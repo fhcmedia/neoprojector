@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { BookOpenIcon, DownloadIcon, EyeIcon, LoaderIcon, Maximize2Icon, MinusIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
 import { SmartPanel, useTextSize } from "./smart-panel"
 import { VersesPanel, getVersesOpen, setVersesOpen } from "./verses-panel"
+import { useFloating } from "./floating"
 import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import { Service as VerseAI } from "@/bindings/neoprojector/services/verseai"
 import { Service as DevLink } from "@/bindings/neoprojector/services/devlink"
@@ -176,6 +177,9 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
     setVersesOpen(on)
   }
   const [size] = useTextSize()
+  // drag by the header, resize from any edge; remembered between runs
+  const box = useFloating("neoprojector.verseai.box", () => ({ x: window.innerWidth - 388, y: 56, w: 380, h: window.innerHeight - 64 }), { w: 300, h: 200 })
+  const bar = useFloating("neoprojector.verseai.bar", () => ({ x: window.innerWidth - 388, y: window.innerHeight - 52, w: 380, h: 44 }), { w: 240, h: 44 })
   const speech = useQuery({
     queryKey: ["verseai", "models"],
     queryFn: () => VerseAI.Models() as unknown as Promise<ModelStatus[]>,
@@ -198,7 +202,13 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
     return (
       <>
         <VersesPanel open={false} refs={s.refs} onOpen={openBibleRef} onClose={() => showVerses(false)} />
-        <div role="dialog" aria-label="Live sermon (minimised)" className="fixed right-2 bottom-2 z-40 flex w-[380px] items-center gap-2 rounded-lg border border-border/60 bg-background px-3 py-2 shadow-2xl">
+        <div
+          role="dialog"
+          aria-label="Live sermon (minimised)"
+          {...bar.handle}
+          style={{ ...bar.handle.style, left: bar.rect.x, top: bar.rect.y, width: bar.rect.w }}
+          className="fixed z-40 flex items-center gap-2 rounded-lg border border-border/60 bg-background px-3 py-2 shadow-2xl"
+        >
           <span className={cn("size-2 shrink-0 rounded-full", on ? "animate-pulse bg-red-500" : starting ? "bg-amber-500" : "bg-muted-foreground/40")} />
           <span className={cn("min-w-0 flex-1 truncate text-xs", s.partial && "text-muted-foreground italic")}>{last}</span>
           {s.refs.length > 0 && (
@@ -229,12 +239,11 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
     <div
       role="dialog"
       aria-label="Live sermon"
-      className={cn(
-        "fixed top-14 right-2 z-40 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl",
-        !hide.transcript && "bottom-2"
-      )}
+      style={{ ...box.style, height: hide.transcript ? undefined : box.rect.h }}
+      className="fixed z-40 flex flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl"
     >
-      <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
+      {box.resizers}
+      <div {...box.handle} className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
         <MicIcon className="size-4" />
         <div className="flex-1 text-sm font-medium">Live sermon</div>
         <select
