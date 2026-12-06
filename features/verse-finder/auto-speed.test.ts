@@ -122,3 +122,24 @@ describe("junk lines", () => {
     for (const t of ["Иоанна 3:16", "Кто не ходит во свете?", "Amen."]) expect(isJunk(t)).toBe(false)
   })
 })
+
+describe("verse said a moment after the chapter", () => {
+  it("reads lone verses in English and Russian", async () => {
+    const { loneVerse } = await import("./listener")
+    expect(loneVerse("verse 20,")).toEqual({ start: 20, end: 20 })
+    expect(loneVerse("verses 25 through 27.")).toEqual({ start: 25, end: 27 })
+    expect(loneVerse("двадцатый стих")).toEqual({ start: 20, end: 20 })
+    expect(loneVerse("стихи с 25 по 27")).toBeNull() // "с" between: not claimed
+    expect(loneVerse("we read today")).toBeNull()
+  })
+  it("Galatians chapter 2 ... verse 20 becomes Galatians 2:20", () => {
+    const l = new Listener({ start: async () => ({ model: "x" }), stop: async () => {}, transcribe: async () => "" })
+    const p = l as unknown as { addLine: (t: string) => void; state: { refs: { key: string; confidence: number }[] } }
+    p.addLine("Open with me to Galatians chapter 2,")
+    expect(p.state.refs.map((r) => r.key)).toEqual(["Galatians 2"])
+    p.addLine("this is something we all know.")
+    p.addLine("verse 20,")
+    expect(p.state.refs.map((r) => r.key)).toEqual(["Galatians 2:20"])
+    expect(p.state.refs[0].confidence).toBeGreaterThanOrEqual(80)
+  })
+})

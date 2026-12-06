@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { getSavedAudioInput, openInput } from "@/features/settings/audio-input-panel"
-import { refText, spotRefs, type SpottedRef } from "./spot-refs"
+import { digitsFromWords, refText, spotRefs, type SpottedRef } from "./spot-refs"
 
 // The live listener: opens the chosen audio input, cuts the sermon into
 // stretches at the preacher's pauses, sends each stretch to speech
@@ -24,6 +24,20 @@ export function spokenConfidence(r: SpottedRef, joined: boolean): number {
   if (joined) c -= 12
   return Math.max(5, Math.min(95, c))
 }
+/** "verse 20", "verses 25 through 27", "20 стих", "стихи 25-27": a verse said on its
+ *  own, after the book and chapter were said a moment before */
+export function loneVerse(text: string): { start: number; end: number } | null {
+  const t = digitsFromWords(text.toLowerCase())
+  const m =
+    t.match(/(?:verses?|стих(?:и|а|ов)?|ст\.)\s*(\d{1,3})(?:\s*(?:-|–|—|through|thru|to|and|по|до|и)\s*(\d{1,3}))?/) ||
+    t.match(/(\d{1,3})(?:\s*(?:-|–|—|по|до)\s*(\d{1,3}))?(?:-?(?:й|ый|ой|ий))?\s*стих/)
+  if (!m) return null
+  const start = Number(m[1])
+  const end = m[2] && Number(m[2]) >= start ? Number(m[2]) : start
+  return start > 0 && start < 200 ? { start, end } : null
+}
+const PENDING_MS = 30_000 // how long a "book chapter" waits for its verse
+
 /** a verse found from its words: score is the share of its three-word runs heard */
 export const quoteConfidence = (score: number) => Math.round(Math.min(92, 30 + score * 65))
 /** heard again, or both said and quoted: more sure */
@@ -248,6 +262,7 @@ export class Listener {
   private climbAfter = 0
   private hw = { mode: "", gpu: false, model: "" }
   private timing = NORMAL
+  private pending?: SpottedRef & { at: number } // "book chapter" said, verse not yet
 
   constructor(private engine: Transcriber) {}
 
@@ -575,10 +590,27 @@ export class Listener {
     const found = joined.length >= refsHere.length ? joined : refsHere
     const now = Date.now()
     const refs = [...this.state.refs]
-    const isJoined = found !== refsHere
+    let late: SpottedRef | undefined // a verse put together with the chapter said before
+    // "Galatians chapter 2" ... then "verse 20" a moment later: Galatians 2:20
+    if (!found.some((r) => r.verseStart) && this.pending && now - this.pending.at < PENDING_MS) {
+      const v = loneVerse(text)
+      if (v) {
+        const p = this.pending
+        late = { book: p.book, chapter: p.chapter, verseStart: v.start, verseEnd: v.end, said: `${p.said} … ${text.trim()}`.slice(-120) }
+        found.push(late)
+        this.pending = undefined
+        const chapterKey = refText({ book: p.book, chapter: p.chapter, said: "" })
+        const ci = refs.findIndex((x) => x.key === chapterKey && !x.verseStart)
+        if (ci >= 0) refs.splice(ci, 1) // the full reference replaces it
+      }
+    }
+    const lastChapter = [...found].reverse().find((r) => !r.verseStart)
+    if (lastChapter) this.pending = { ...lastChapter, at: now }
+    else if (found.some((r) => r.verseStart)) this.pending = undefined
+    const isJoined = joined.length > refsHere.length
     for (const r of found) {
       const key = refText(r)
-      const c = spokenConfidence(r, isJoined && !refsHere.some((h) => refText(h) === key))
+      const c = r === late ? spokenConfidence(r, false) - 6 : spokenConfidence(r, isJoined && !refsHere.some((h) => refText(h) === key))
       const i = refs.findIndex((x) => x.key === key)
       if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said: r.said, spoken: true, confidence: reinforce(refs[i].confidence, c, !!refs[i].quoted && !refs[i].spoken) })
       else refs.push({ ...r, key, text: key, at: now, count: 1, spoken: true, confidence: c })
