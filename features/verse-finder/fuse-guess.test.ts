@@ -46,3 +46,12 @@ describe("checkRef", () => {
     expect(checkRef(r(3, 61), undefined)).toEqual(r(3, 61))
   })
 })
+
+describe("the verse being read now", () => {
+  it("beats the one the last few seconds point to", () => {
+    const old = { book: "Hebrews", chapter: 13, verse: 12, text: "", score: 0.84, rstChapter: 13, rstVerse: 12, kjvChapter: 13, kjvVerse: 12 }
+    const cur = { ...old, verse: 14, rstVerse: 14, kjvVerse: 14, score: 0.6 }
+    const g = fuseGuess([{ tr: "RST", found: [old], at: 1 }, { tr: "RST", found: [cur], at: 1, now: true }], [], "", 1, "KJV")!
+    expect(g.matches[0].key).toBe("Hebrews 13:14")
+  })
+})

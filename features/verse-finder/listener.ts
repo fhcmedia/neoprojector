@@ -84,7 +84,9 @@ export function checkRef(r: SpottedRef, counts?: Record<string, number[] | undef
 }
 /** a sermon and its translation read the same verse within this long */
 export const BOTH_MS = 30_000
-export type QuoteFound = { tr: "RST" | "KJV"; found: QuoteMatch[]; at: number }
+/** `now`: found from the newest words only (the chapter check), so it's the
+ *  verse being read right now rather than one a moment ago */
+export type QuoteFound = { tr: "RST" | "KJV"; found: QuoteMatch[]; at: number; now?: boolean }
 /** one verse whatever Bible it was found in */
 const canonKey = (m: QuoteMatch) =>
   m.kjvChapter && m.kjvVerse ? `${m.book} ${m.kjvChapter}:${m.kjvVerse}` : `${m.book} ${m.chapter}:${m.verse}`
@@ -93,7 +95,7 @@ const canonKey = (m: QuoteMatch) =>
  *  `earlier` the other language's last finds, which only back up a verse
  *  heard now (they don't bring back an old one). Numbered as `numbering`. */
 export function fuseGuess(heard: QuoteFound[], earlier: QuoteFound[], said: string, now: number, numbering: "RST" | "KJV"): QuoteGuess | undefined {
-  const byKey = new Map<string, { conf: Partial<Record<"RST" | "KJV", number>>; m: Partial<Record<"RST" | "KJV", QuoteMatch>> }>()
+  const byKey = new Map<string, { conf: Partial<Record<"RST" | "KJV", number>>; m: Partial<Record<"RST" | "KJV", QuoteMatch>>; now?: boolean }>()
   const add = (f: QuoteFound, onlyKnown: boolean) => {
     const g = guessFrom(f.found, said, f.at)
     g?.matches.forEach((gm, i) => {
@@ -105,14 +107,17 @@ export function fuseGuess(heard: QuoteFound[], earlier: QuoteFound[], said: stri
         e.conf[f.tr] = gm.confidence
         e.m[f.tr] = m
       }
+      if (f.now && !onlyKnown && gm.confidence >= 60) e.now = true
       byKey.set(k, e)
     })
   }
   heard.forEach((f) => add(f, false))
   earlier.filter((f) => now - f.at < BOTH_MS && !heard.some((h) => h.tr === f.tr)).forEach((f) => add(f, true))
-  const matches = [...byKey.values()].map(({ conf, m }) => {
+  const matches = [...byKey.values()].map(({ conf, m, now: isNow }) => {
     const both = conf.RST !== undefined && conf.KJV !== undefined
-    const c = both ? Math.min(99, Math.round(100 - ((100 - conf.RST!) * (100 - conf.KJV!)) / 100) + 5) : (conf.RST ?? conf.KJV)!
+    let c = both ? Math.min(99, Math.round(100 - ((100 - conf.RST!) * (100 - conf.KJV!)) / 100) + 5) : (conf.RST ?? conf.KJV)!
+    // the verse the newest words are from beats one the last few seconds point to
+    if (isNow) c = Math.min(both ? 99 : 97, c + 10)
     const shown = m[numbering] ?? (m.RST || m.KJV)!
     const [chapter, verse] =
       numbering === "RST" ? [shown.rstChapter || shown.chapter, shown.rstVerse || shown.verse] : [shown.kjvChapter || shown.chapter, shown.kjvVerse || shown.verse]
@@ -398,7 +403,10 @@ export class Listener {
     this.set({ status: "starting", error: undefined })
     const gen = ++this.gen
     // build the Bible text indexes now, so the first quote lookup is instant
-    if (quoteFinding.get() && this.engine.findQuote) for (const tr of ["RST", "KJV"]) this.engine.findQuote("", tr).catch(() => {})
+    this.onDiag?.(`verse search: ${quoteFinding.get() ? "on" : "OFF (Settings)"} · language ${getLanguage()} · chapter check ${this.engine.findInChapter ? "yes" : "no"}`)
+    if (quoteFinding.get() && this.engine.findQuote)
+      for (const tr of ["RST", "KJV"])
+        this.engine.findQuote("", tr).catch((e) => this.onDiag?.(`verse search: ${tr} Bible didn't load: ${e instanceof Error ? e.message : String(e)}`))
     if (this.engine.verseCounts && !this.counts.RST) {
       for (const tr of ["RST", "KJV"] as const)
         this.engine.verseCounts(tr).then((c) => (this.counts[tr] = c)).catch(() => {})
@@ -814,6 +822,10 @@ export class Listener {
     this.findQuotes(this.recentText(partial), false, partial)
   }
 
+  /** lookups done and failed, for the diagnostics log */
+  quoteStats = { ok: 0, failed: 0 }
+  /** a line for the developer's log (set by the app) */
+  onDiag?: (line: string) => void
   /** the chapter the preacher named last, in the numbering of the language it was said in */
   private chapterCtx?: { book: string; chapter: number; tr: "RST" | "KJV"; at: number }
   /** the last finds in each language, to match the translation to the sermon */
@@ -841,8 +853,9 @@ export class Listener {
       const now0 = Date.now()
       const heard: QuoteFound[] = await Promise.all([
         ...want.map(async (tr) => ({ tr, found: await engine.findQuote!(parts[tr], tr), at: now0 })),
-        ...inChapter.map(async (tr) => ({ tr, found: await engine.findInChapter!(nowParts[tr], tr, ctx!.book, ctx!.chapter, ctx!.tr), at: now0 })),
+        ...inChapter.map(async (tr) => ({ tr, found: await engine.findInChapter!(nowParts[tr], tr, ctx!.book, ctx!.chapter, ctx!.tr), at: now0, now: true })),
       ])
+      this.quoteStats.ok++
       if (gen !== this.gen) return
       // still reading from the chapter: keep it
       if (ctx && heard.some((h, i) => i >= want.length && h.found.length && h.found[0].score >= 0.3)) ctx.at = Date.now()
@@ -865,8 +878,10 @@ export class Listener {
       else refs.push({ book: best.book, chapter: best.chapter, verseStart: best.verse, said, key, text: key, at: now, count: 1, quoted: true, confidence: c })
       refs.sort((a, b) => b.at - a.at)
       this.set({ refs: refs.slice(0, 30) })
-    } catch {
+    } catch (e) {
       // no Bible text to match against: references by name still work
+      this.quoteStats.failed++
+      if (this.quoteStats.failed <= 3) this.onDiag?.(`verse search failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 }

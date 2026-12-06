@@ -70,6 +70,11 @@ function listener(): Listener {
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, { ...opts, draft: !!opts.draft }),
     })
+  l.onDiag = (line) => DevLink.Log(line).catch(() => {})
+  // every 2 minutes while listening: verse lookups done / failed
+  setInterval(() => {
+    if (l.state.status === "listening") DevLink.Log(`verse search: ${l.quoteStats.ok} lookups, ${l.quoteStats.failed} failed, guess ${l.state.guess ? l.state.guess.matches[0]?.key : "none"}`).catch(() => {})
+  }, 120_000)
   l.onReconnect = (label) => DevLink.Log(`live: audio input dropped and was opened again · ${label}`).catch(() => {})
   // stream to the developer's dashboard over the developer connection (dropped when not connected)
   let last = ""
