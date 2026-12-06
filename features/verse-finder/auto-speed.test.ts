@@ -143,3 +143,16 @@ describe("verse said a moment after the chapter", () => {
     expect(p.state.refs[0].confidence).toBeGreaterThanOrEqual(80)
   })
 })
+
+describe("two-language sermons", () => {
+  it("picks the Bible by the words and drops wrong-language lines", async () => {
+    const m = await import("./listener")
+    m.setLanguage("both")
+    expect(m.translationFor("Иоанна 3:16")).toBe("RST")
+    expect(m.translationFor("John 3:16")).toBe("KJV")
+    expect(m.isJunk("Ти, де, о нім'ї собі чені, а збором!")).toBe(true)
+    expect(m.isJunk("Je sais ce bérim ça.")).toBe(true)
+    expect(m.isJunk("I have been crucified with Christ.")).toBe(false)
+    m.setLanguage("ru")
+  })
+})

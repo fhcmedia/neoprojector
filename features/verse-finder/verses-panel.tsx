@@ -1,19 +1,25 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { BookOpenIcon, CheckIcon, MonitorUpIcon, XIcon } from "lucide-react"
 import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import type { AdHocBibleRef } from "@/features/show/show-pane"
 import { cn } from "@/lib/utils"
-import { getLanguage, type HeardRef } from "./listener"
+import { translationFor, type HeardRef } from "./listener"
 
 const OPEN_KEY = "neoprojector.verseai.versesOpen"
 export const getVersesOpen = () => localStorage.getItem(OPEN_KEY) !== "0"
 export const setVersesOpen = (on: boolean) => localStorage.setItem(OPEN_KEY, on ? "1" : "0")
 
-// Auto show: off by default; the operator turns it on and picks how sure it must be
-const AUTO_KEY = "neoprojector.verseai.autoShow"
+// When a verse is sure enough: off (only Show), ask (a pop-up to approve), or put
+// it up by itself. Off by default; the operator picks how sure it must be.
+type Mode = "off" | "ask" | "auto"
+const MODE_KEY = "neoprojector.verseai.showMode"
 const AT_KEY = "neoprojector.verseai.autoShowAt"
-const getAuto = () => localStorage.getItem(AUTO_KEY) === "1"
+const getMode = (): Mode => {
+  const m = localStorage.getItem(MODE_KEY)
+  return m === "ask" || m === "auto" ? m : localStorage.getItem("neoprojector.verseai.autoShow") === "1" ? "auto" : "off"
+}
+const ASK_MS = 20_000 // the pop-up goes away by itself after this
 const getAt = () => Math.min(99, Math.max(50, Number(localStorage.getItem(AT_KEY)) || 85))
 // a reference heard longer ago than this is never put up by itself
 const FRESH_MS = 45_000
@@ -28,6 +34,7 @@ export function showBibleRef(r: HeardRef) {
 // keys already put on screen this session (auto or accepted), so nothing goes up twice by itself
 const shown = new Set<string>()
 const dismissed = new Set<string>()
+const asked = new Set<string>() // offered in the pop-up already (shown or skipped)
 
 const tone = (c: number) => (c >= 80 ? "emerald" : c >= 50 ? "amber" : "zinc")
 const BAR = { emerald: "bg-emerald-500", amber: "bg-amber-500", zinc: "bg-zinc-400" }
@@ -36,57 +43,146 @@ const TEXT = { emerald: "text-emerald-600 dark:text-emerald-400", amber: "text-a
 /** Verses heard, in their own panel next to Live sermon: how sure it is (%), the
  *  verse's text, and what the preacher said. Show puts one on screen; with Auto show
  *  on, a verse at or above the chosen % goes up by itself. */
-export function VersesPanel({ refs, onOpen, onClose }: { refs: HeardRef[]; onOpen: (ref: string) => void; onClose: () => void }) {
-  const [auto, setAutoState] = useState(getAuto)
+export function VersesPanel({ open, refs, onOpen, onClose }: { open: boolean; refs: HeardRef[]; onOpen: (ref: string) => void; onClose: () => void }) {
+  const [mode, setModeState] = useState(getMode)
   const [at, setAtState] = useState(getAt)
+  const [asking, setAsking] = useState<{ r: HeardRef; c: number; text: string }>()
   const [, bump] = useState(0)
-  const setAuto = (on: boolean) => {
-    setAutoState(on)
-    localStorage.setItem(AUTO_KEY, on ? "1" : "0")
+  const setMode = (m: Mode) => {
+    setModeState(m)
+    localStorage.setItem(MODE_KEY, m)
+    if (m !== "ask") setAsking(undefined)
   }
   const setAt = (n: number) => {
     setAtState(n)
     localStorage.setItem(AT_KEY, String(n))
   }
-  const accept = (r: HeardRef) => {
+  const accept = useCallback((r: HeardRef) => {
     shown.add(r.key)
+    asked.add(r.key)
     showBibleRef(r)
+    setAsking((a) => (a?.r.key === r.key ? undefined : a))
     bump((n) => n + 1)
-  }
+  }, [])
+  const skip = useCallback(() => {
+    setAsking((a) => {
+      if (a) asked.add(a.r.key)
+      return undefined
+    })
+  }, [])
   const dismiss = (r: HeardRef) => {
     dismissed.add(r.key)
+    if (asking?.r.key === r.key) skip()
     bump((n) => n + 1)
   }
+  // a verse that's sure enough: put it up, or ask
+  const candidate = useCallback(
+    (r: HeardRef, c: number, text: string) => {
+      if (mode === "auto") accept(r)
+      else if (mode === "ask" && !asked.has(r.key)) setAsking({ r, c, text })
+    },
+    [mode, accept]
+  )
+  // the pop-up: Enter shows, Esc skips, gone by itself after 20 s
+  useEffect(() => {
+    if (!asking) return
+    const t = setTimeout(skip, ASK_MS)
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Enter") {
+        e.preventDefault()
+        accept(asking.r)
+      } else if (e.key === "Escape") skip()
+    }
+    window.addEventListener("keydown", key, true)
+    return () => {
+      clearTimeout(t)
+      window.removeEventListener("keydown", key, true)
+    }
+  }, [asking, accept, skip])
   const list = refs.filter((r) => !dismissed.has(r.key))
   return (
-    <div
-      role="dialog"
-      aria-label="Verses heard"
-      className="fixed top-14 right-[396px] bottom-2 z-40 flex w-[320px] flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl"
-    >
-      <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
-        <BookOpenIcon className="size-4 text-primary" />
-        <div className="flex-1 text-sm font-medium">Verses heard</div>
-        <button type="button" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Close">
-          <XIcon className="size-3.5" />
-        </button>
-      </div>
-      <div className="space-y-1.5 border-b border-border/50 px-3 py-2">
-        <label className="flex items-center gap-2 text-xs">
-          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="accent-primary" />
-          <span className="flex-1">Show on screen automatically</span>
-          <span className={cn("font-semibold tabular-nums", auto ? "text-foreground" : "text-muted-foreground")}>≥ {at}%</span>
-        </label>
-        <input type="range" min={50} max={99} value={at} onChange={(e) => setAt(Number(e.target.value))} className="w-full accent-primary" aria-label="How sure before it shows by itself" />
-        <div className="text-[10px] text-muted-foreground">
-          {auto ? `Verses ${at}% sure or more go up by themselves; the rest wait for Show.` : "Off: press Show on a verse to put it on screen."}
+    <>
+      {asking && <AskPopup a={asking} onShow={() => accept(asking.r)} onSkip={skip} />}
+      <div
+        role="dialog"
+        aria-label="Verses heard"
+        className={cn(
+          "fixed top-14 right-[396px] bottom-2 z-40 flex w-[320px] flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-2xl",
+          !open && "hidden"
+        )}
+      >
+        <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
+          <BookOpenIcon className="size-4 text-primary" />
+          <div className="flex-1 text-sm font-medium">Verses heard</div>
+          <button type="button" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Close">
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
+        <div className="space-y-1.5 border-b border-border/50 px-3 py-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs">When sure</span>
+            <div className="flex flex-1 overflow-hidden rounded-md border border-border/50 text-[11px]">
+              {(
+                [
+                  ["off", "Off"],
+                  ["ask", "Ask me"],
+                  ["auto", "Show"],
+                ] as const
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setMode(m)}
+                  className={cn("flex-1 py-1", mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className={cn("w-10 text-right text-xs font-semibold tabular-nums", mode === "off" && "text-muted-foreground")}>≥{at}%</span>
+          </div>
+          <input type="range" min={50} max={99} value={at} onChange={(e) => setAt(Number(e.target.value))} className="w-full accent-primary" aria-label="How sure it must be" />
+          <div className="text-[10px] text-muted-foreground">
+            {mode === "auto"
+              ? `Verses ${at}% sure or more go on screen by themselves; the rest wait for Show.`
+              : mode === "ask"
+                ? `Verses ${at}% sure or more pop up to approve (Enter shows, Esc skips).`
+                : "Press Show on a verse to put it on screen."}
+          </div>
+        </div>
+        <div className="flex-1 space-y-2 overflow-y-auto p-2">
+          {!list.length && <div className="pt-6 text-center text-[11px] text-muted-foreground">Verses the preacher names or reads appear here.</div>}
+          {list.map((r, i) => (
+            <VerseCard key={r.key} r={r} newest={i === 0} watch={mode !== "off"} at={at} onOpen={onOpen} onAccept={accept} onCandidate={candidate} onDismiss={dismiss} />
+          ))}
         </div>
       </div>
-      <div className="flex-1 space-y-2 overflow-y-auto p-2">
-        {!list.length && <div className="pt-6 text-center text-[11px] text-muted-foreground">Verses the preacher names or reads appear here.</div>}
-        {list.map((r, i) => (
-          <VerseCard key={r.key} r={r} newest={i === 0} auto={auto} at={at} onOpen={onOpen} onAccept={accept} onDismiss={dismiss} />
-        ))}
+    </>
+  )
+}
+
+function AskPopup({ a, onShow, onSkip }: { a: { r: HeardRef; c: number; text: string }; onShow: () => void; onSkip: () => void }) {
+  return (
+    <div
+      role="alertdialog"
+      aria-label="Show this verse?"
+      className="fixed bottom-6 left-1/2 z-50 w-[420px] -translate-x-1/2 space-y-2 rounded-xl border border-primary/40 bg-background p-4 shadow-2xl"
+    >
+      <div className="flex items-center gap-2">
+        <MonitorUpIcon className="size-4 text-primary" />
+        <span className="text-xs text-muted-foreground">Put on screen?</span>
+        <span className="ml-auto text-sm font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">{a.c}%</span>
+      </div>
+      <div className="text-lg font-semibold">{a.r.text}</div>
+      {a.text && <div className="line-clamp-3 text-sm leading-snug">{a.text}</div>}
+      <div className="truncate text-[11px] text-muted-foreground">“{a.r.said}”</div>
+      <div className="flex gap-2 pt-1">
+        <button type="button" onClick={onShow} className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary text-sm font-medium text-primary-foreground hover:bg-primary/90">
+          <MonitorUpIcon className="size-4" /> Show <kbd className="text-[10px] opacity-70">Enter</kbd>
+        </button>
+        <button type="button" onClick={onSkip} className="h-9 rounded-md border border-border/60 px-4 text-sm text-muted-foreground hover:bg-muted">
+          Skip <kbd className="text-[10px] opacity-70">Esc</kbd>
+        </button>
       </div>
     </div>
   )
@@ -95,21 +191,23 @@ export function VersesPanel({ refs, onOpen, onClose }: { refs: HeardRef[]; onOpe
 function VerseCard({
   r,
   newest,
-  auto,
+  watch,
   at,
   onOpen,
   onAccept,
+  onCandidate,
   onDismiss,
 }: {
   r: HeardRef
   newest: boolean
-  auto: boolean
+  watch: boolean
   at: number
   onOpen: (ref: string) => void
   onAccept: (r: HeardRef) => void
+  onCandidate: (r: HeardRef, c: number, text: string) => void
   onDismiss: (r: HeardRef) => void
 }) {
-  const tr = getLanguage() === "en" ? "KJV" : "RST"
+  const tr = translationFor(r.said)
   const chapter = useQuery({
     queryKey: ["verses-in", r.book, r.chapter, tr],
     queryFn: () => Bible.ListVersesIn(r.book, r.chapter, tr),
@@ -124,12 +222,13 @@ function VerseCard({
   const t = tone(c)
   const isShown = shown.has(r.key)
 
-  // Auto show: only the newest verse, only once it's checked against the Bible
+  // Show / Ask: only the newest verse, only once it's checked against the Bible
   // text, only while fresh, and never one already put up
+  const verseText = verses.map((v) => v.text).join(" ")
   useEffect(() => {
-    if (!auto || !newest || !from || !chapter.isSuccess || missing || isShown) return
-    if (c >= at && Date.now() - r.at < FRESH_MS) onAccept(r)
-  }, [auto, newest, from, chapter.isSuccess, missing, isShown, c, at, r, onAccept])
+    if (!watch || !newest || !from || !chapter.isSuccess || missing || isShown) return
+    if (c >= at && Date.now() - r.at < FRESH_MS) onCandidate(r, c, verseText)
+  }, [watch, newest, from, chapter.isSuccess, missing, isShown, c, at, r, onCandidate, verseText])
 
   return (
     <div className={cn("space-y-1 rounded-md border px-2.5 py-2", isShown ? "border-primary/50 bg-primary/5" : "border-border/40")}>

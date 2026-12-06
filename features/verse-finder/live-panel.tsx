@@ -164,7 +164,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
 
   return (
     <>
-    {verses && <VersesPanel refs={s.refs} onOpen={openBibleRef} onClose={() => showVerses(false)} />}
+    <VersesPanel open={verses} refs={s.refs} onOpen={openBibleRef} onClose={() => showVerses(false)} />
     <div
       role="dialog"
       aria-label="Live sermon"
@@ -184,6 +184,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
         >
           <option value="ru">Русский</option>
           <option value="en">English</option>
+          <option value="both">RU + EN</option>
         </select>
         <button type="button" onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground">
           <XIcon className="size-4" />

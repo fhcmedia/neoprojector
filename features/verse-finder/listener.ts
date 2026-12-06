@@ -105,15 +105,28 @@ const JUNK = [
   /продолжение следует/i, /субтитр/i, /редактор/i, /спасибо за просмотр/i, /подписывайтесь/i,
   /thank you for watching/i, /^[\s\p{P}]*(you|thank you|bye)[\s\p{P}]*$/iu, /^\[.*\]$/, /^\(.*\)$/, /amara\.org/i, /dimatorzok/i,
   /^[^\p{L}]*$/u, // no letters at all: "?", "3.", "3. ?" (whisper on noise)
+  // Ukrainian letters and French/Polish/Spanish accents: whisper guessing the wrong
+  // language (Russian and English use neither)
+  /[іїєґ]/iu, /[à-öø-ÿāăąćčďđēėęěğīįıłńňōőœřśşšťūůűųźżž]/iu,
 ]
 export const isJunk = (t: string) => JUNK.some((r) => r.test(t.trim()))
 
 const LANG_KEY = "neoprojector.verseai.language"
 // "auto" made whisper guess the language of every short stretch (French,
 // Ukrainian, Polish lines in a Russian sermon), so it's no longer offered
+// "both": a sermon with its translation (Russian and English, one after the other)
 export const getLanguage = () => {
   const l = localStorage.getItem(LANG_KEY)
-  return l === "en" ? "en" : "ru"
+  return l === "en" || l === "both" ? l : "ru"
+}
+/** what whisper is told: it picks per stretch in a two-language sermon (GigaAM
+ *  writes both as they are, whatever it's told) */
+const speechLang = () => (getLanguage() === "both" ? "auto" : getLanguage())
+const CYRILLIC = /[а-яё]/i
+/** the Bible translation that matches the words: Synodal for Russian, KJV for English */
+export const translationFor = (text: string) => {
+  const l = getLanguage()
+  return l === "en" ? "KJV" : l === "ru" ? "RST" : CYRILLIC.test(text) ? "RST" : "KJV"
 }
 export const setLanguage = (l: string) => localStorage.setItem(LANG_KEY, l)
 const AUTO_KEY = "neoprojector.verseai.autoStart"
@@ -194,6 +207,7 @@ const SEED: Record<string, string> = {
   ru: "Проповедь. Евангелие от Иоанна 3:16. Послание к Римлянам 8:28. Псалом 22.",
   en: "Sermon. John 3:16. Romans 8:28. Psalm 23.",
   auto: "",
+  both: "Проповедь. Sermon. Иоанна 3:16. John 3:16.",
 }
 
 /** Gain that brings the stretch's peak to about -3 dBFS (at most 20x): a faint
@@ -441,7 +455,7 @@ export class Listener {
     this.partialBusy = true
     const gen = this.gen
     try {
-      const text = await this.engine.transcribe(toBase64(concat(this.seg)), { language: getLanguage(), prompt: this.prompt() })
+      const text = await this.engine.transcribe(toBase64(concat(this.seg)), { language: speechLang(), prompt: this.prompt() })
       if (gen === this.gen && this.seg.length && !isJunk(text)) this.set({ partial: text })
     } catch {
       // the final will report errors
@@ -463,7 +477,7 @@ export class Listener {
     const gen = this.gen
     const done = this.finalsDone
     try {
-      const text = await this.engine.transcribe(toBase64(audio), { language: getLanguage(), prompt: this.prompt(), draft: true })
+      const text = await this.engine.transcribe(toBase64(audio), { language: speechLang(), prompt: this.prompt(), draft: true })
       // a line landed meanwhile: this draft repeats it, the next one won't
       if (gen === this.gen && done === this.finalsDone && !isJunk(text)) this.set({ partial: text })
     } catch {
@@ -548,7 +562,7 @@ export class Listener {
     let ms = 0
     try {
       const t0 = performance.now()
-      text = (await this.engine.transcribe(toBase64(audio), { language: getLanguage(), prompt: this.prompt() })).trim()
+      text = (await this.engine.transcribe(toBase64(audio), { language: speechLang(), prompt: this.prompt() })).trim()
       ms = performance.now() - t0
     } catch (e) {
       if (gen !== this.gen) return
@@ -625,8 +639,7 @@ export class Listener {
   /** a verse read or quoted without its reference: match the words against the Bible text */
   private async findQuotes(text: string) {
     if (!quoteFinding.get() || !this.engine.findQuote) return
-    const lang = getLanguage()
-    const tr = lang === "en" ? "KJV" : "RST"
+    const tr = translationFor(text.slice(-200))
     const gen = this.gen
     try {
       const found = await this.engine.findQuote(text, tr)
