@@ -121,3 +121,12 @@ func TestSherpaMessage(t *testing.T) {
 		t.Fatalf("samples %v %v", a, b)
 	}
 }
+
+func TestCollapseLongLoop(t *testing.T) {
+	loop := "the reality is for many people who live in this world, are the most important thing to do with the fact that "
+	in := "but in reality, for many people who live in this world, are the most important thing to do with the fact that " + strings.Repeat(loop, 8) + "the reality is for many people"
+	got := collapseRepeats(in)
+	if strings.Count(got, "the most important thing") > 2 {
+		t.Fatalf("loop left in: %q", got)
+	}
+}

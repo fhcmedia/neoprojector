@@ -139,7 +139,7 @@ func collapseRepeats(s string) string {
 	}
 	for changed := true; changed; {
 		changed = false
-		for n := 1; n <= 12 && !changed; n++ { // shortest loop first: "A B A B A B A B" is A B four times
+		for n := 1; n <= 40 && !changed; n++ { // shortest loop first: "A B A B A B A B" is A B four times
 			for i := 0; i+2*n <= len(words); i++ {
 				c := 1 // copies in a row
 				for i+(c+1)*n <= len(words) && same(i, i+c*n, n) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { BookOpenIcon, DownloadIcon, LoaderIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
 import { SmartPanel, useTextSize } from "./smart-panel"
+import { VersesPanel, getVersesOpen, setVersesOpen } from "./verses-panel"
 import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import { Service as VerseAI } from "@/bindings/neoprojector/services/verseai"
 import { Service as DevLink } from "@/bindings/neoprojector/services/devlink"
@@ -138,6 +139,11 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
   const [lang, setLang] = useState(getLanguage)
   const [audio, setAudio] = useState(false)
   const [smart, setSmart] = useState(false)
+  const [verses, setVerses] = useState(getVersesOpen)
+  const showVerses = (on: boolean) => {
+    setVerses(on)
+    setVersesOpen(on)
+  }
   const [size] = useTextSize()
   const speech = useQuery({
     queryKey: ["verseai", "models"],
@@ -157,6 +163,8 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
   const pct = Math.max(0, Math.min(100, ((s.level + 60) / 60) * 100))
 
   return (
+    <>
+    {verses && <VersesPanel refs={s.refs} onOpen={openBibleRef} onClose={() => showVerses(false)} />}
     <div
       role="dialog"
       aria-label="Live sermon"
@@ -222,6 +230,16 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
           >
             <SparklesIcon className="size-3.5" /> Smart
           </button>
+          <button
+            type="button"
+            onClick={() => showVerses(!verses)}
+            className={cn(
+              "flex h-8 items-center gap-1.5 rounded-md border border-border/50 px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
+              verses && "bg-muted text-foreground"
+            )}
+          >
+            <BookOpenIcon className="size-3.5" /> Verses{s.refs.length ? ` (${s.refs.length})` : ""}
+          </button>
         </div>
         {on && (
           <div className="space-y-1">
@@ -260,29 +278,6 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
       {smart && (
         <div className="max-h-[55%] overflow-y-auto border-b border-border/50 px-3">
           <SmartPanel l={l} />
-        </div>
-      )}
-
-      {s.refs.length > 0 && (
-        <div className="space-y-1 border-b border-border/50 px-3 py-2">
-          <div className="text-[11px] font-medium text-muted-foreground">Verses heard</div>
-          <div className="flex max-h-28 flex-col gap-1 overflow-y-auto">
-            {s.refs.map((r) => (
-              <button
-                key={r.key}
-                type="button"
-                onClick={() => openBibleRef(r.text)}
-                title="Open in the Bible tab"
-                className="flex items-center gap-2 rounded-md border border-border/40 px-2 py-1 text-left hover:bg-muted"
-              >
-                <BookOpenIcon className="size-3.5 shrink-0 text-primary" />
-                <span className="text-xs font-medium">{r.text}</span>
-                {r.quoted && <span className="rounded bg-emerald-500/10 px-1 text-[10px] text-emerald-600 dark:text-emerald-400" title="The preacher read or quoted this verse">quoted</span>}
-                <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">“{r.said}”</span>
-                {r.count > 1 && <span className="text-[10px] text-muted-foreground">×{r.count}</span>}
-              </button>
-            ))}
-          </div>
         </div>
       )}
 
@@ -331,6 +326,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
         </div>
       )}
     </div>
+    </>
   )
 }
 

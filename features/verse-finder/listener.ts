@@ -11,7 +11,23 @@ import { refText, spotRefs, type SpottedRef } from "./spot-refs"
 // listening when the panel is closed.
 
 export type Line = { id: number; text: string; at: number; refs: SpottedRef[] }
-export type HeardRef = SpottedRef & { key: string; text: string; at: number; count: number; quoted?: boolean }
+/** confidence: 0-100, how sure it is the preacher meant this verse */
+export type HeardRef = SpottedRef & { key: string; text: string; at: number; count: number; quoted?: boolean; spoken?: boolean; confidence: number }
+
+/** how sure a reference said out loud is: full "book chapter verse" with the words
+ *  "verse"/"стих" is near certain; a chapter alone, or one pieced together across two
+ *  stretches, less so */
+export function spokenConfidence(r: SpottedRef, joined: boolean): number {
+  let c = r.verseStart ? 72 : 48
+  if (/стих|verse|\d:\d/i.test(r.said)) c += 12
+  if (/глав|chapter/i.test(r.said)) c += 6
+  if (joined) c -= 12
+  return Math.max(5, Math.min(95, c))
+}
+/** a verse found from its words: score is the share of its three-word runs heard */
+export const quoteConfidence = (score: number) => Math.round(Math.min(92, 30 + score * 65))
+/** heard again, or both said and quoted: more sure */
+const reinforce = (a: number, b: number, both: boolean) => Math.min(99, Math.max(a, b) + (both ? 15 : 7))
 export type QuoteMatch = { book: string; chapter: number; verse: number; text: string; score: number }
 export type ListenState = {
   status: "idle" | "starting" | "listening" | "error"
@@ -559,11 +575,13 @@ export class Listener {
     const found = joined.length >= refsHere.length ? joined : refsHere
     const now = Date.now()
     const refs = [...this.state.refs]
+    const isJoined = found !== refsHere
     for (const r of found) {
       const key = refText(r)
+      const c = spokenConfidence(r, isJoined && !refsHere.some((h) => refText(h) === key))
       const i = refs.findIndex((x) => x.key === key)
-      if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said: r.said })
-      else refs.push({ ...r, key, text: key, at: now, count: 1 })
+      if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said: r.said, spoken: true, confidence: reinforce(refs[i].confidence, c, !!refs[i].quoted && !refs[i].spoken) })
+      else refs.push({ ...r, key, text: key, at: now, count: 1, spoken: true, confidence: c })
     }
     refs.sort((a, b) => b.at - a.at)
     const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found }].slice(-MAX_LINES)
@@ -588,8 +606,9 @@ export class Listener {
       const i = refs.findIndex((x) => x.key === key)
       const now = Date.now()
       const said = text.slice(-90).trim()
-      if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said, quoted: true })
-      else refs.push({ book: best.book, chapter: best.chapter, verseStart: best.verse, said, key, text: key, at: now, count: 1, quoted: true })
+      const c = quoteConfidence(best.score)
+      if (i >= 0) refs.splice(i, 1, { ...refs[i], at: now, count: refs[i].count + 1, said, quoted: true, confidence: reinforce(refs[i].confidence, c, !!refs[i].spoken && !refs[i].quoted) })
+      else refs.push({ book: best.book, chapter: best.chapter, verseStart: best.verse, said, key, text: key, at: now, count: 1, quoted: true, confidence: c })
       refs.sort((a, b) => b.at - a.at)
       this.set({ refs: refs.slice(0, 30) })
     } catch {
