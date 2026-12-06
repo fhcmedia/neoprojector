@@ -279,6 +279,19 @@ function Projector() {
     )
   }
 
+  // "Verses heard" (Live sermon) puts a verse on screen: accepted by the
+  // operator, or automatically when it's sure enough. Same path as Library Enter.
+  const submitRef = useRef(submitAdHocBibleRef)
+  submitRef.current = submitAdHocBibleRef
+  useEffect(() => {
+    const on = (e: Event) => {
+      const ref = (e as CustomEvent<AdHocBibleRef>).detail
+      if (ref?.book && ref.chapter && ref.verseStart) void submitRef.current(ref)
+    }
+    window.addEventListener("neoprojector:show-bible-ref", on)
+    return () => window.removeEventListener("neoprojector:show-bible-ref", on)
+  }, [])
+
   // Media tile click in the library: append to the inbox, then set
   // the new schedule item as the show-pane source so the operator
   // immediately sees the preview (and can click that to go live).
