@@ -340,26 +340,7 @@ export class Listener {
         stream.getTracks().forEach((t) => t.stop())
         return
       }
-      const ctx = new AudioContext({ sampleRate: RATE })
-      const src = ctx.createMediaStreamSource(stream)
-      const proc = ctx.createScriptProcessor(FRAME, 1, 1)
-      const mute = ctx.createGain()
-      mute.gain.value = 0
-      proc.onaudioprocess = (e) => this.onFrame(new Float32Array(e.inputBuffer.getChannelData(0)))
-      src.connect(proc)
-      proc.connect(mute)
-      mute.connect(ctx.destination)
-      const track = stream.getAudioTracks()[0]
-      track?.addEventListener("ended", () => {
-        this.set({ status: "error", error: "The audio input was disconnected. Check the cable or the USB interface, then start again." })
-        this.teardown()
-      })
-      this.stopAudio = () => {
-        proc.disconnect()
-        src.disconnect()
-        stream.getTracks().forEach((t) => t.stop())
-        ctx.close()
-      }
+      const track = this.wire(stream, gen, dev?.deviceId)
       this.set({
         status: "listening",
         model: this.label(),
@@ -379,6 +360,59 @@ export class Listener {
       this.teardown()
     }
   }
+
+  /** feed an input's audio to the listener; if Windows drops the input, open it again */
+  private wire(stream: MediaStream, gen: number, deviceId?: string, tries = 0) {
+    const ctx = new AudioContext({ sampleRate: RATE })
+    const src = ctx.createMediaStreamSource(stream)
+    const proc = ctx.createScriptProcessor(FRAME, 1, 1)
+    const mute = ctx.createGain()
+    mute.gain.value = 0
+    proc.onaudioprocess = (e) => this.onFrame(new Float32Array(e.inputBuffer.getChannelData(0)))
+    src.connect(proc)
+    proc.connect(mute)
+    mute.connect(ctx.destination)
+    const stopAudio = () => {
+      proc.disconnect()
+      src.disconnect()
+      stream.getTracks().forEach((t) => t.stop())
+      ctx.close().catch(() => {})
+    }
+    this.stopAudio = stopAudio
+    const track = stream.getAudioTracks()[0]
+    const started = Date.now()
+    track?.addEventListener("ended", async () => {
+      if (gen !== this.gen || this.stopAudio !== stopAudio) return
+      stopAudio()
+      this.stopAudio = null
+      // the driver resets or another program grabs the input for a moment:
+      // keep the speech model running and open the input again
+      const n = Date.now() - started > 60_000 ? 0 : tries + 1
+      for (let i = 0; i < 10 && n < 5; i++) {
+        await new Promise((r) => setTimeout(r, 500 + i * 500))
+        if (gen !== this.gen) return
+        try {
+          const again = await openInput(deviceId)
+          if (gen !== this.gen) {
+            again.getTracks().forEach((t) => t.stop())
+            return
+          }
+          const t = this.wire(again, gen, deviceId, n)
+          this.set({ status: "listening", error: undefined, input: t?.label || this.state.input })
+          this.onReconnect?.(t?.label || "")
+          return
+        } catch {
+          // not back yet
+        }
+      }
+      if (gen !== this.gen) return
+      this.set({ status: "error", error: "The audio input was disconnected. Check the cable or the USB interface, then start again." })
+      this.teardown()
+    })
+    return track
+  }
+  /** told when the input dropped and was opened again (for the log) */
+  onReconnect?: (label: string) => void
 
   async stop() {
     this.gen++

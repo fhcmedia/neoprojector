@@ -16,7 +16,10 @@ import (
 	"github.com/coder/websocket"
 )
 
-const markSherpa = "speech-sherpa-failed"
+// markSherpa: GigaAM failed to start on this computer, so Whisper is used.
+// Named for the MT build: a failure of the old MD build (missing VC++
+// runtime, fixed since) doesn't keep GigaAM off.
+const markSherpa = "speech-sherpa-mt-failed"
 
 // sherpaThreads: GigaAM needs few; the rest stay with projection
 const sherpaThreads = 4

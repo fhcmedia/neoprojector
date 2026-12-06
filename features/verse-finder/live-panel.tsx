@@ -68,6 +68,7 @@ function listener(): Listener {
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, { ...opts, draft: !!opts.draft }),
     })
+  l.onReconnect = (label) => DevLink.Log(`live: audio input dropped and was opened again · ${label}`).catch(() => {})
   // stream to the developer's dashboard over the developer connection (dropped when not connected)
   let last = ""
   let lastStatus = ""
