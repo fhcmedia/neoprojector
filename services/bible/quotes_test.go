@@ -76,9 +76,14 @@ func TestFindQuote(t *testing.T) {
 		"Братья и сестры, откроем наши Библии",
 		"and so today I want to talk to you about what it means to follow him every day",
 		"мы сегодня хотим поговорить о том как жить с Богом каждый день",
+		// Bible-sounding words, but not read from a verse
+		"we went to the store and the lord blessed us and we saw that it was good",
+		"and the lord said to me go and tell your family about what god has done",
 	} {
-		if got, _ := s.FindQuote(ctx, said, "RST"); len(got) > 0 {
-			t.Errorf("%q matched %s %d:%d", said, got[0].Book, got[0].Chapter, got[0].Verse)
+		for _, tr := range []string{"RST", "KJV"} {
+			if got, _ := s.FindQuote(ctx, said, tr); len(got) > 0 {
+				t.Errorf("%q (%s) matched %s %d:%d (%.2f)", said, tr, got[0].Book, got[0].Chapter, got[0].Verse, got[0].Score)
+			}
 		}
 	}
 }
@@ -120,5 +125,21 @@ func TestFindQuoteBothNumberings(t *testing.T) {
 	j, _ := s.FindQuote(ctx, "for god so loved the world that he gave his only begotten son", "KJV")
 	if len(j) == 0 || j[0].RstChapter != 3 || j[0].RstVerse != 16 {
 		t.Errorf("John 3:16 %+v", j)
+	}
+}
+
+func TestVerseCounts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("seeds the whole Bible")
+	}
+	s := seeded(t)
+	for _, tr := range []string{"RST", "KJV"} {
+		c, err := s.VerseCounts(context.Background(), tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c["John"]) != 21 || c["John"][2] != 36 || len(c["Psalms"]) < 150 {
+			t.Errorf("%s: John %v, Psalms %d chapters", tr, c["John"], len(c["Psalms"]))
+		}
 	}
 }

@@ -64,6 +64,7 @@ function listener(): Listener {
         return { model: r.model, modelId: r.modelId, mode: r.mode, gpu: r.gpu, draft: r.draft }
       },
       findQuote: (text, tr) => Bible.FindQuote(text, tr) as unknown as Promise<QuoteMatch[]>,
+      verseCounts: (tr) => Bible.VerseCounts(tr) as unknown as Promise<Record<string, number[] | undefined>>,
       installed: async () => ((await VerseAI.Models()) as unknown as ModelStatus[]).filter((m) => m.kind === "speech" && m.installed).map((m) => m.id),
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, { ...opts, draft: !!opts.draft }),

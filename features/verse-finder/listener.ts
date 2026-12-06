@@ -68,6 +68,18 @@ export type QuoteMatch = {
   kjvChapter?: number
   kjvVerse?: number
 }
+/** a reference heard, checked against the Bible: a chapter or verse that
+ *  isn't there was misheard ("John 3:61"), so it's dropped; a range running
+ *  past the chapter's end is cut at it. Unchecked while counts aren't loaded. */
+export function checkRef(r: SpottedRef, counts?: Record<string, number[] | undefined>): SpottedRef | null {
+  const chapters = counts?.[r.book]
+  if (!chapters) return r
+  const n = chapters[r.chapter - 1]
+  if (!n || r.chapter < 1) return null
+  if (!r.verseStart) return r
+  if (r.verseStart > n) return null
+  return r.verseEnd && r.verseEnd > n ? { ...r, verseEnd: n } : r
+}
 /** a sermon and its translation read the same verse within this long */
 export const BOTH_MS = 30_000
 export type QuoteFound = { tr: "RST" | "KJV"; found: QuoteMatch[]; at: number }
@@ -153,6 +165,8 @@ export type Transcriber = {
   installed?: () => Promise<string[]>
   /** verses the words heard quote (Bible text match) */
   findQuote?: (text: string, translation: string) => Promise<QuoteMatch[]>
+  /** verses in each chapter of each book (index 0 = chapter 1), to check a reference heard */
+  verseCounts?: (translation: string) => Promise<Record<string, number[] | undefined>>
   stop: () => Promise<void>
   transcribe: (pcmBase64: string, opts: { language: string; prompt: string; draft?: boolean }) => Promise<string>
 }
@@ -381,6 +395,10 @@ export class Listener {
     const gen = ++this.gen
     // build the Bible text indexes now, so the first quote lookup is instant
     if (quoteFinding.get() && this.engine.findQuote) for (const tr of ["RST", "KJV"]) this.engine.findQuote("", tr).catch(() => {})
+    if (this.engine.verseCounts && !this.counts.RST) {
+      for (const tr of ["RST", "KJV"] as const)
+        this.engine.verseCounts(tr).then((c) => (this.counts[tr] = c)).catch(() => {})
+    }
     try {
       const saved = getSavedAudioInput()
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput")
@@ -725,11 +743,15 @@ export class Listener {
     }
   }
 
+  /** each Bible's verses per chapter, once loaded */
+  private counts: Partial<Record<"RST" | "KJV", Record<string, number[] | undefined>>> = {}
+
   private addLine(text: string) {
     // references can span two stretches: look at this one together with the one before
     const prev = this.state.lines[this.state.lines.length - 1]?.text || ""
-    const refsHere = spotRefs(text)
-    const joined = spotRefs(`${prev} ${text}`).filter((r) => !spotRefs(prev).some((p) => refText(p) === refText(r)))
+    const real = (rs: SpottedRef[]) => rs.map((r) => checkRef(r, this.counts[translationFor(r.said)])).filter((r): r is SpottedRef => !!r)
+    const refsHere = real(spotRefs(text))
+    const joined = real(spotRefs(`${prev} ${text}`)).filter((r) => !spotRefs(prev).some((p) => refText(p) === refText(r)))
     const found = joined.length >= refsHere.length ? joined : refsHere
     const now = Date.now()
     const refs = [...this.state.refs]
@@ -739,12 +761,14 @@ export class Listener {
       const v = loneVerse(text)
       if (v) {
         const p = this.pending
-        late = { book: p.book, chapter: p.chapter, verseStart: v.start, verseEnd: v.end, said: `${p.said} … ${text.trim()}`.slice(-120) }
-        found.push(late)
+        late = checkRef({ book: p.book, chapter: p.chapter, verseStart: v.start, verseEnd: v.end, said: `${p.said} … ${text.trim()}`.slice(-120) }, this.counts[translationFor(p.said)]) ?? undefined
         this.pending = undefined
-        const chapterKey = refText({ book: p.book, chapter: p.chapter, said: "" })
-        const ci = refs.findIndex((x) => x.key === chapterKey && !x.verseStart)
-        if (ci >= 0) refs.splice(ci, 1) // the full reference replaces it
+        if (late) {
+          found.push(late)
+          const chapterKey = refText({ book: p.book, chapter: p.chapter, said: "" })
+          const ci = refs.findIndex((x) => x.key === chapterKey && !x.verseStart)
+          if (ci >= 0) refs.splice(ci, 1) // the full reference replaces it
+        }
       }
     }
     const lastChapter = [...found].reverse().find((r) => !r.verseStart)

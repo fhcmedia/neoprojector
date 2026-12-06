@@ -28,3 +28,21 @@ describe("fuseGuess", () => {
     expect(splitLanguages("Господь пастырь мой. The Lord is my shepherd 23")).toEqual({ RST: "Господь пастырь мой.", KJV: "The Lord is my shepherd" })
   })
 })
+
+import { checkRef } from "./listener"
+describe("checkRef", () => {
+  const counts = { John: [51, 25, 36] }
+  const r = (chapter: number, verseStart?: number, verseEnd?: number) => ({ book: "John", chapter, verseStart, verseEnd, said: "" })
+  it("keeps real references", () => {
+    expect(checkRef(r(3, 16), counts)).toEqual(r(3, 16))
+    expect(checkRef(r(3), counts)).toEqual(r(3))
+  })
+  it("drops misheard ones", () => {
+    expect(checkRef(r(3, 61), counts)).toBeNull()
+    expect(checkRef(r(30, 1), counts)).toBeNull()
+  })
+  it("cuts a range at the chapter's end, and passes everything before counts load", () => {
+    expect(checkRef(r(3, 35, 40), counts)?.verseEnd).toBe(36)
+    expect(checkRef(r(3, 61), undefined)).toEqual(r(3, 61))
+  })
+})

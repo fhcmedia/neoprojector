@@ -47,6 +47,17 @@ export class QuoteMatch {
      */
     "score": number;
 
+    /**
+     * The same verse in Synodal and in King James numbering (they differ in
+     * the Psalms and a few other chapters), so a verse read in Russian and
+     * its English translation read after it are known to be one verse.
+     * 0 when that Bible has no counterpart (a Psalm title).
+     */
+    "rstChapter": number;
+    "rstVerse": number;
+    "kjvChapter": number;
+    "kjvVerse": number;
+
     /** Creates a new QuoteMatch instance. */
     constructor($$source: Partial<QuoteMatch> = {}) {
         if (!("book" in $$source)) {
@@ -63,6 +74,18 @@ export class QuoteMatch {
         }
         if (!("score" in $$source)) {
             this["score"] = 0;
+        }
+        if (!("rstChapter" in $$source)) {
+            this["rstChapter"] = 0;
+        }
+        if (!("rstVerse" in $$source)) {
+            this["rstVerse"] = 0;
+        }
+        if (!("kjvChapter" in $$source)) {
+            this["kjvChapter"] = 0;
+        }
+        if (!("kjvVerse" in $$source)) {
+            this["kjvVerse"] = 0;
         }
 
         Object.assign(this, $$source);

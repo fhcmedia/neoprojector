@@ -14,8 +14,10 @@ import * as database$0 from "../../database/models.js";
 import * as $models from "./models.js";
 
 /**
- * FindQuote returns the verses (at most 3, best first) that the words heard
+ * FindQuote returns the verses (at most 5, best first) that the words heard
  * quote, in the given translation ("RST" for Russian, "KJV" for English).
+ * Score is 0-1: how much of the verse was heard, raised when what was heard
+ * is long and distinctive. Empty text just builds the index (warm-up).
  */
 export function FindQuote(text: string, translation: string): $CancellablePromise<$models.QuoteMatch[]> {
     return $Call.ByID(2629712223, text, translation).then(($result: any) => {
@@ -85,6 +87,17 @@ export function ListVersesMapped(book: string, chapter: number, fromTranslation:
     });
 }
 
+/**
+ * VerseCounts gives, for every book of a translation, the number of verses in
+ * each of its chapters (index 0 is chapter 1). The verse finder checks a
+ * reference it heard against it: "John 3:61" was misheard, John 3 has 36.
+ */
+export function VerseCounts(translation: string): $CancellablePromise<{ [_ in string]?: number[] }> {
+    return $Call.ByID(2269933759, translation).then(($result: any) => {
+        return $$createType10($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = $models.QuoteMatch.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -95,3 +108,5 @@ const $$createType5 = $Create.Array($$createType4);
 const $$createType6 = $Create.Array($Create.Any);
 const $$createType7 = $models.ChapterVerse.createFrom;
 const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = $Create.Array($Create.Any);
+const $$createType10 = $Create.Map($Create.Any, $$createType9);

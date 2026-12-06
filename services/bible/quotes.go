@@ -47,15 +47,18 @@ type quoteVerse struct {
 type quoteIndex struct {
 	verses []quoteVerse
 	pairs  map[uint64][]int32
+	wordDF map[string]int // verses each word (stem) is in
 }
 
 const (
-	stemLen    = 5   // letters kept of each word
-	commonPair = 400 // a pair in more verses than this says nothing
-	rarePair   = 40  // a match needs at least one pair rarer than this
-	maxMatches = 5
-	minPairs   = 3  // pairs of words a verse must share with what was heard
-	minWeight  = 14 // and their weight: "о том как" alone is not a quote
+	stemLen     = 5   // letters kept of each word
+	commonPair  = 400 // a pair in more verses than this says nothing
+	rarePair    = 40  // a match needs at least one pair rarer than this
+	maxMatches  = 5
+	verifyTop   = 25 // candidates given the word-by-word check
+	heardWindow = 90 // words heard that the check looks at
+	minPairs    = 3  // pairs of words a verse must share with what was heard
+	minWeight   = 14 // and their weight: "о том как" alone is not a quote
 )
 
 func quoteWords(s string) []string {
@@ -103,14 +106,22 @@ func (s *Service) quoteIndex(ctx context.Context, translation string) (*quoteInd
 		return nil, err
 	}
 	defer rows.Close()
-	ix := &quoteIndex{pairs: map[uint64][]int32{}}
+	ix := &quoteIndex{pairs: map[uint64][]int32{}, wordDF: map[string]int{}}
 	var verseHashes [][]uint64
 	for rows.Next() {
 		var v quoteVerse
 		if err := rows.Scan(&v.book, &v.chapter, &v.verse, &v.text); err != nil {
 			return nil, err
 		}
-		hs := pairHashes(quoteWords(v.text))
+		ws := quoteWords(v.text)
+		seenW := map[string]bool{}
+		for _, w := range ws {
+			if !seenW[w] {
+				seenW[w] = true
+				ix.wordDF[w]++
+			}
+		}
+		hs := pairHashes(ws)
 		id := int32(len(ix.verses))
 		ix.verses = append(ix.verses, v)
 		verseHashes = append(verseHashes, hs)
@@ -159,7 +170,11 @@ func (s *Service) FindQuote(ctx context.Context, text string, translation string
 			}
 		}
 	}
-	var out []QuoteMatch
+	type cand struct {
+		id    int32
+		score float64
+	}
+	var cands []cand
 	for id, m := range got {
 		if pairs[id] < minPairs || m < minWeight || !rare[id] {
 			continue
@@ -169,6 +184,29 @@ func (s *Service) FindQuote(ctx context.Context, text string, translation string
 		// a long distinctive stretch heard is telling even if the verse goes on
 		heard := math.Min(1, m/40)
 		score := math.Min(1, 0.65*cover+0.35*heard)
+		if score < 0.12 {
+			continue
+		}
+		cands = append(cands, cand{id, score})
+	}
+	// second check, on the best few only: the verse's words heard in its order,
+	// rare words counting most, a word misheard by a letter still counting
+	sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
+	if len(cands) > verifyTop {
+		cands = cands[:verifyTop]
+	}
+	said := quoteWords(text)
+	if len(said) > heardWindow {
+		said = said[len(said)-heardWindow:]
+	}
+	var out []QuoteMatch
+	for _, c := range cands {
+		v := ix.verses[c.id]
+		in := ix.inOrder(said, quoteWords(v.text))
+		if in < 0.4 {
+			continue // the shared words are common ones, or not in the verse's order
+		}
+		score := math.Min(1, 0.5*c.score+0.5*in)
 		if score < 0.12 {
 			continue
 		}
@@ -226,4 +264,98 @@ func (s *Service) mapOther(ctx context.Context, translation string, ix *quoteInd
 			v.other = [2]int64{v.chapter, v.verse}
 		}
 	}
+}
+
+// inOrder is how much of a verse was heard in its own order, 0-1: the
+// rare-word weight of the longest run of the verse's words found in order in
+// what was said (gaps allowed), over the verse's weight, raised when what
+// was heard is long and distinctive on its own. A word one letter off
+// ("возлюбил"/"возлюбели") still counts.
+func (ix *quoteIndex) inOrder(said, verse []string) float64 {
+	n := float64(len(ix.verses))
+	idf := func(w string) float64 {
+		df := ix.wordDF[w]
+		if df == 0 {
+			df = 1
+		}
+		return math.Max(0.1, math.Log(n/float64(df)))
+	}
+	vw := make([]float64, len(verse))
+	total := 0.0
+	for i, w := range verse {
+		vw[i] = idf(w)
+		total += vw[i]
+	}
+	if total == 0 || len(said) == 0 {
+		return 0
+	}
+	// weighted longest common subsequence
+	prev := make([]float64, len(verse)+1)
+	cur := make([]float64, len(verse)+1)
+	for _, s := range said {
+		for j, w := range verse {
+			best := math.Max(prev[j+1], cur[j])
+			if sameWord(s, w) {
+				best = math.Max(best, prev[j]+vw[j])
+			}
+			cur[j+1] = best
+		}
+		prev, cur = cur, prev
+	}
+	got := prev[len(verse)]
+	return math.Min(1, 0.7*got/total+0.3*math.Min(1, got/35))
+}
+
+// sameWord: equal stems, or stems of 4+ letters one letter apart
+func sameWord(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, rb := []rune(a), []rune(b)
+	if len(ra) < 4 || len(rb) < 4 {
+		return false
+	}
+	return oneEdit(ra, rb)
+}
+
+func oneEdit(a, b []rune) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(b)-len(a) > 1 {
+		return false
+	}
+	i := 0
+	for i < len(a) && a[i] == b[i] {
+		i++
+	}
+	if len(a) == len(b) {
+		return string(a[i+1:]) == string(b[i+1:])
+	}
+	return string(a[i:]) == string(b[i+1:])
+}
+
+// VerseCounts gives, for every book of a translation, the number of verses in
+// each of its chapters (index 0 is chapter 1). The verse finder checks a
+// reference it heard against it: "John 3:61" was misheard, John 3 has 36.
+func (s *Service) VerseCounts(ctx context.Context, translation string) (map[string][]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT book, chapter, MAX(verse) FROM bible_verse
+		WHERE translation = ? GROUP BY book, chapter ORDER BY book, chapter`, translation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]int{}
+	for rows.Next() {
+		var book string
+		var ch, n int
+		if err := rows.Scan(&book, &ch, &n); err != nil {
+			return nil, err
+		}
+		for len(out[book]) < ch {
+			out[book] = append(out[book], 0)
+		}
+		out[book][ch-1] = n
+	}
+	return out, rows.Err()
 }
