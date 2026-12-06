@@ -51,6 +51,11 @@ const END_SILENCE = 4 // ~510 ms of quiet ends a stretch
 const SOFT_MAX = Math.round(4000 / FRAME_MS) // after 4 s, cut at the next dip
 const HARD_MAX = Math.round(7000 / FRAME_MS)
 const PARTIAL_EVERY = 1200 // ms
+// GigaAM answers in ~0.1 s, so with it the waiting is all in the stretching:
+// shorter stretches and live text twice a second (words on screen ~0.5 s after
+// they're said, the finished line ~0.4 s after a pause, never more than ~4 s)
+const QUICK = { endSilence: 3, softMax: Math.round(2500 / FRAME_MS), hardMax: Math.round(4500 / FRAME_MS), partialEvery: 450 }
+const NORMAL = { endSilence: END_SILENCE, softMax: SOFT_MAX, hardMax: HARD_MAX, partialEvery: PARTIAL_EVERY }
 const MAX_LINES = 400
 const CATCHUP_MAX = 25 * RATE // merge queued phrases up to 25 s into one run
 const DRAFT_MAX = 8 * RATE
@@ -226,6 +231,7 @@ export class Listener {
   private fasts = 0
   private climbAfter = 0
   private hw = { mode: "", gpu: false, model: "" }
+  private timing = NORMAL
 
   constructor(private engine: Transcriber) {}
 
@@ -260,6 +266,7 @@ export class Listener {
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || ""))
       const { mode, gpu } = r
       this.hw = { mode: mode || "", gpu: !!gpu, model: r.model }
+      this.timing = (r.modelId || "").startsWith("gigaam") ? QUICK : NORMAL
       // one whisper-cli run per phrase: no preview runs, they'd queue up behind the real ones,
       // unless a second (small) model drafts them alongside
       this.draft = !!r.draft
@@ -357,17 +364,18 @@ export class Listener {
       this.quiet = loud ? 0 : this.quiet + 1
       const n = this.seg.length
       const dip = db < Math.max(this.floor + 13, -52)
-      if ((this.quiet >= END_SILENCE && n > 8) || (n >= SOFT_MAX && dip) || n >= HARD_MAX) {
+      const t = this.timing
+      if ((this.quiet >= t.endSilence && n > 8) || (n >= t.softMax && dip) || n >= t.hardMax) {
         // drop most of the trailing silence
-        const keep = this.quiet >= END_SILENCE ? n - this.quiet + 2 : n
+        const keep = this.quiet >= t.endSilence ? n - this.quiet + 2 : n
         this.finals.push(concat(this.seg.slice(0, keep)))
         this.seg = []
         this.quiet = 0
         this.pump()
         if (this.draft) this.partial() // draft the finished phrase right away
-      } else if (this.quiet >= END_SILENCE && n <= 8) {
+      } else if (this.quiet >= t.endSilence && n <= 8) {
         this.seg = [] // a cough or a click
-      } else if (performance.now() - this.lastPartial > PARTIAL_EVERY && n > 6) {
+      } else if (performance.now() - this.lastPartial > t.partialEvery && n > 4) {
         this.lastPartial = performance.now()
         this.partial()
       }
@@ -473,6 +481,7 @@ export class Listener {
       if (gen !== this.gen) return
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || this.ladder[to]))
       this.hw = { mode: r.mode || "", gpu: !!r.gpu, model: r.model }
+      this.timing = (r.modelId || "").startsWith("gigaam") ? QUICK : NORMAL
       this.draft = !!r.draft
       this.workers = 1
       this.previews = r.mode !== "cli" || this.draft
