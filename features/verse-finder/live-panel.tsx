@@ -76,6 +76,7 @@ function listener(): Listener {
     if (l.state.status === "listening") DevLink.Log(`verse search: ${l.quoteStats.ok} lookups, ${l.quoteStats.failed} failed, guess ${l.state.guess ? l.state.guess.matches[0]?.key : "none"}`).catch(() => {})
   }, 120_000)
   l.onReconnect = (label) => DevLink.Log(`live: audio input dropped and was opened again · ${label}`).catch(() => {})
+  l.onSkip = (ms) => DevLink.Log(`live: ${(ms / 1000).toFixed(1)}s blip not sent (no speech followed)`).catch(() => {})
   // stream to the developer's dashboard over the developer connection (dropped when not connected)
   let last = ""
   let lastStatus = ""

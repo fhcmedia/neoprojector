@@ -188,7 +188,9 @@ export type Transcriber = {
 const RATE = 16000
 const FRAME = 2048 // 128 ms at 16 kHz
 const FRAME_MS = (FRAME / RATE) * 1000
-const PREROLL = 3 // frames kept before speech starts
+const PREROLL = 5 // frames kept before speech starts (~640 ms: soft first syllables)
+const FLOOR_WINDOW = 117 // ~15 s of frame levels the noise floor is measured over
+const CARRY_MS = 1200 // a blip this close before the next phrase joins it instead of being thrown away
 // short stretches: a line can't show before its stretch ends, so a preacher who
 // never pauses waited 8-14 s per line; the prompt carries the context across cuts
 const END_SILENCE = 4 // ~510 ms of quiet ends a stretch
@@ -198,7 +200,8 @@ const PARTIAL_EVERY = 1200 // ms
 // GigaAM answers in ~0.1 s, so with it the waiting is all in the stretching:
 // shorter stretches and live text twice a second (words on screen ~0.5 s after
 // they're said, the finished line ~0.4 s after a pause, never more than ~4 s)
-const QUICK = { endSilence: 3, softMax: Math.round(2500 / FRAME_MS), hardMax: Math.round(4500 / FRAME_MS), partialEvery: 450 }
+// endSilence 3 (384 ms) cut mid-sentence at a preacher's breath and words at the cuts were lost
+const QUICK = { endSilence: 5, softMax: Math.round(4000 / FRAME_MS), hardMax: Math.round(6000 / FRAME_MS), partialEvery: 450 }
 const NORMAL = { endSilence: END_SILENCE, softMax: SOFT_MAX, hardMax: HARD_MAX, partialEvery: PARTIAL_EVERY }
 const MAX_LINES = 400
 const CATCHUP_MAX = 25 * RATE // merge queued phrases up to 25 s into one run
@@ -368,6 +371,10 @@ export class Listener {
   private seg: Float32Array[] = []
   private quiet = 0
   private floor = -60
+  private levels: number[] = []
+  private carry: { frames: Float32Array[]; at: number } | undefined
+  /** audio not sent for recognition: a blip thrown away (for the log) */
+  onSkip?: (ms: number) => void
   private lastPartial = 0
   private partialBusy = false
   private finals: Float32Array[] = [] // waiting to be recognised, in order
@@ -533,6 +540,8 @@ export class Listener {
     this.stopAudio = null
     this.pre = []
     this.seg = []
+    this.levels = []
+    this.carry = undefined
     this.finals = []
     this.inflight.clear()
     this.done.clear()
@@ -553,15 +562,24 @@ export class Listener {
     let sum = 0
     for (const s of f) sum += s * s
     const db = sum ? 10 * Math.log10(sum / f.length) : -100
-    // the room's noise floor: drops at once, rises slowly
-    this.floor = db < this.floor ? db : this.floor + 0.05
+    // the room's noise floor: the 10th percentile of the last ~15 s. It used to drop at
+    // once and rise 0.05 dB a frame without limit, so in a reverberant room it crept
+    // up during a long sermon until softer words no longer counted as speech
+    this.levels.push(db)
+    if (this.levels.length > FLOOR_WINDOW) this.levels.shift()
+    const sorted = [...this.levels].sort((a, b) => a - b)
+    this.floor = Math.min(sorted[Math.floor(sorted.length * 0.1)], db < this.floor ? db : this.floor + 0.05)
     const loud = db > Math.max(this.floor + 10, -55)
 
     if (!this.seg.length) {
       this.pre.push(f)
       if (this.pre.length > PREROLL) this.pre.shift()
       if (loud) {
-        this.seg = [...this.pre]
+        // a blip just before: it was the start of this phrase, keep it
+        const c = this.carry && performance.now() - this.carry.at < CARRY_MS ? this.carry.frames : []
+        if (!c.length && this.carry) this.onSkip?.(this.carry.frames.length * FRAME_MS)
+        this.carry = undefined
+        this.seg = [...c, ...this.pre]
         this.pre = []
         this.quiet = 0
         this.lastPartial = performance.now()
@@ -573,15 +591,17 @@ export class Listener {
       const dip = db < Math.max(this.floor + 13, -52)
       const t = this.timing
       if ((this.quiet >= t.endSilence && n > 8) || (n >= t.softMax && dip) || n >= t.hardMax) {
-        // drop most of the trailing silence
-        const keep = this.quiet >= t.endSilence ? n - this.quiet + 2 : n
-        this.finals.push(concat(this.seg.slice(0, keep)))
+        // keep the trailing quiet: a soft last syllable sits in it
+        this.finals.push(concat(this.seg))
         this.seg = []
         this.quiet = 0
         this.pump()
         if (this.draft) this.partial() // draft the finished phrase right away
       } else if (this.quiet >= t.endSilence && n <= 8) {
-        this.seg = [] // a cough or a click
+        // a cough, a click or a short soft word: held, and joined to the next phrase if one follows
+        if (this.carry) this.onSkip?.(this.carry.frames.length * FRAME_MS)
+        this.carry = { frames: this.seg, at: performance.now() }
+        this.seg = []
       } else if (performance.now() - this.lastPartial > t.partialEvery && n > 4) {
         this.lastPartial = performance.now()
         this.partial()
