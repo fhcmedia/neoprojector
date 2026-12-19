@@ -5,11 +5,12 @@
 
 export const IMAGE_ENGINE = "image"
 
-export type ImageFit = "cover" | "contain"
+export type ImageFit = "contain" | "cover" | "fill"
 
 export type ImageConfig = {
   mediaId: number
-  /** cover: fill the screen, cropping the edges; contain: whole picture, black bars */
+  /** contain: whole picture, black bars (default, nothing cut off); cover: fill the
+   *  screen, cropping the edges; fill: stretch to the screen exactly */
   fit: ImageFit
   /** 0-0.9: darken the picture so text on top reads */
   dim: number
@@ -17,7 +18,7 @@ export type ImageConfig = {
   blur: number
 }
 
-export const DEFAULT_IMAGE_CONFIG: Omit<ImageConfig, "mediaId"> = { fit: "cover", dim: 0, blur: 0 }
+export const DEFAULT_IMAGE_CONFIG: Omit<ImageConfig, "mediaId"> = { fit: "contain", dim: 0, blur: 0 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
@@ -28,7 +29,7 @@ export function parseImageConfig(json: string): ImageConfig | null {
     if (typeof p.mediaId !== "number" || !Number.isFinite(p.mediaId)) return null
     return {
       mediaId: p.mediaId,
-      fit: p.fit === "contain" ? "contain" : "cover",
+      fit: p.fit === "cover" || p.fit === "fill" ? p.fit : "contain",
       dim: typeof p.dim === "number" ? clamp(p.dim, 0, 0.9) : 0,
       blur: typeof p.blur === "number" ? clamp(p.blur, 0, 40) : 0,
     }

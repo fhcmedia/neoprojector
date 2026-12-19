@@ -211,16 +211,18 @@ function ImageOptions({
       </Section>
 
       <Section title="Fit">
-        <div className="grid grid-cols-2 gap-1">
+        <div className="grid grid-cols-3 gap-1">
           {(
             [
-              ["cover", "Fill screen"],
-              ["contain", "Whole picture"],
+              ["contain", "Whole picture", "Shows all of the picture, nothing cut off (black bars if its shape differs from the screen)"],
+              ["cover", "Fill & crop", "Fills the screen, cutting off the edges that don't fit"],
+              ["fill", "Stretch", "Fills the screen with all of the picture, stretched to fit"],
             ] as const
-          ).map(([fit, label]) => (
+          ).map(([fit, label, hint]) => (
             <button
               key={fit}
               type="button"
+              title={hint}
               onClick={() => setImage({ fit })}
               className={
                 "h-7 rounded border border-border/50 text-[11px] " +

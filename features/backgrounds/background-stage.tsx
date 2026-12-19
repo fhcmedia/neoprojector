@@ -61,8 +61,9 @@ export function drawImageBackground(
   const iw = img.naturalWidth || 1
   const ih = img.naturalHeight || 1
   const scale = cfg.fit === "cover" ? Math.max(w / iw, h / ih) : Math.min(w / iw, h / ih)
-  const dw = iw * scale
-  const dh = ih * scale
+  // fill: stretched to the screen exactly
+  const dw = cfg.fit === "fill" ? w : iw * scale
+  const dh = cfg.fit === "fill" ? h : ih * scale
   const blur = (cfg.blur * w) / outputWidth
   // blurred: draw a little larger so the soft edge doesn't show black
   const grow = blur > 0 ? blur * 4 : 0
