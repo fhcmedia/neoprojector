@@ -1,5 +1,5 @@
-import { Component, useEffect, useRef, useState, type ReactNode } from "react"
-import { BookOpenIcon, DownloadIcon, EyeIcon, LoaderIcon, Maximize2Icon, MinusIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
+import { Component, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { BellOffIcon, BellRingIcon, BookOpenIcon, DownloadIcon, EyeIcon, LoaderIcon, Maximize2Icon, MinusIcon, MicIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
 import { SmartPanel, useTextSize } from "./smart-panel"
 import { ReadingNow, VersesPanel, getVersesOpen, setVersesOpen } from "./verses-panel"
 import { useFloating, vh, vw } from "./floating"
@@ -189,6 +189,22 @@ if (typeof window !== "undefined" && !(window as unknown as { __npErr?: boolean 
 
 let autoStarted = false // once per launch: a Stop press stays stopped
 
+// "Stop verses": keep listening (transcript, verses still collected in the
+// Verses list) but no verse pop-ups or "reading now" card. Remembered.
+const POPUPS_KEY = "neoprojector.verseai.popupsOff"
+const popupSubs = new Set<() => void>()
+function useVersePopups(): [boolean, (on: boolean) => void] {
+  const on = useSyncExternalStore(
+    (f) => (popupSubs.add(f), () => popupSubs.delete(f)),
+    () => localStorage.getItem(POPUPS_KEY) !== "1"
+  )
+  const set = (v: boolean) => {
+    localStorage.setItem(POPUPS_KEY, v ? "0" : "1")
+    popupSubs.forEach((f) => f())
+  }
+  return [on, set]
+}
+
 const slotText = (v: SlotValue | undefined) => (!v ? "" : typeof v === "string" ? v : v.map((x) => x.text).join(""))
 
 export function LiveSermonButton() {
@@ -218,6 +234,7 @@ export function LiveSermonButton() {
     return () => clearTimeout(t)
   }, [l])
   const on = s?.status === "listening"
+  const [popups] = useVersePopups()
   return (
     <>
       <button
@@ -240,7 +257,7 @@ export function LiveSermonButton() {
         </PanelGuard>
       )}
       {/* panel closed while listening: verses still pop up to approve */}
-      {!open && on && s && (
+      {!open && on && s && popups && (
         <PanelGuard onClose={() => {}}>
           <VersesPanel open={false} refs={s.refs} guess={s.guess} onOpen={openBibleRef} onClose={() => {}} />
         </PanelGuard>
@@ -255,6 +272,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
   const [audio, setAudio] = useState(false)
   const [smart, setSmart] = useState(false)
   const [verses, setVerses] = useState(getVersesOpen)
+  const [popups, setPopups] = useVersePopups()
   // minimise to a small bar, and hide the parts the operator doesn't want
   const [min, setMinState] = useState(() => localStorage.getItem(MIN_KEY) === "1")
   const setMin = (on: boolean) => {
@@ -304,7 +322,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
     const last = s.partial || s.lines[s.lines.length - 1]?.text || (on ? "Listening…" : starting ? "Starting…" : "Not listening")
     return (
       <>
-        <VersesPanel open={false} refs={s.refs} guess={s.guess} onOpen={openBibleRef} onClose={() => showVerses(false)} />
+        {popups && <VersesPanel open={false} refs={s.refs} guess={s.guess} onOpen={openBibleRef} onClose={() => showVerses(false)} />}
         <div
           role="dialog"
           aria-label="Live sermon (minimised)"
@@ -314,6 +332,11 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
         >
           <span className={cn("size-2 shrink-0 rounded-full", on ? "animate-pulse bg-red-500" : starting ? "bg-amber-500" : "bg-muted-foreground/40")} />
           <span className={cn("min-w-0 flex-1 truncate text-xs", s.partial && "text-muted-foreground italic")}>{last}</span>
+          {!popups && (
+            <button type="button" onClick={() => setPopups(true)} className="rounded p-1 text-amber-500 hover:bg-muted" aria-label="Verse pop-ups off: turn on" title="Verse pop-ups off (still listening). Click to show verses again">
+              <BellOffIcon className="size-3.5" />
+            </button>
+          )}
           {s.refs.length > 0 && (
             <button type="button" onClick={() => { setMin(false); showVerses(true) }} className="flex items-center gap-1 rounded px-1.5 text-[11px] text-primary hover:bg-primary/10" title="Verses heard">
               <BookOpenIcon className="size-3" /> {s.refs.length}
@@ -338,7 +361,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
 
   return (
     <>
-    <VersesPanel open={verses} refs={s.refs} guess={s.guess} onOpen={openBibleRef} onClose={() => showVerses(false)} />
+    {(popups || verses) && <VersesPanel open={verses} refs={s.refs} guess={popups ? s.guess : undefined} onOpen={openBibleRef} onClose={() => showVerses(false)} />}
     <div
       role="dialog"
       aria-label="Live sermon"
@@ -388,7 +411,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
       </div>
 
       <div className="space-y-2 border-b border-border/50 px-3 py-2.5">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {on || starting ? (
             <button
               type="button"
@@ -436,6 +459,20 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
             )}
           >
             <BookOpenIcon className="size-3.5" /> Verses{s.refs.length ? ` (${s.refs.length})` : ""}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPopups(!popups)}
+            title={popups ? "Keep listening, but don't pop up verses" : "Verse pop-ups are off (still listening). Click to show them again"}
+            className={cn(
+              "flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs",
+              popups
+                ? "border-border/50 text-muted-foreground hover:bg-muted hover:text-foreground"
+                : "border-amber-500/50 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 dark:text-amber-400"
+            )}
+          >
+            {popups ? <BellOffIcon className="size-3.5" /> : <BellRingIcon className="size-3.5" />}
+            {popups ? "Stop verses" : "Show verses"}
           </button>
         </div>
         {on && !hide.status && (
@@ -485,7 +522,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
         </div>
       )}
 
-      {!verses && s.guess && (
+      {!verses && popups && s.guess && (
         <div className="border-b border-border/50 px-3 py-2">
           <ReadingNow guess={s.guess} onOpen={openBibleRef} compact />
         </div>
