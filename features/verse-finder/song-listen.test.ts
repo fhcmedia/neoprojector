@@ -19,17 +19,18 @@ describe("Auto language", () => {
   it("locks the language after enough clear speech, then tells whisper", async () => {
     store.clear()
     setLanguage("auto")
-    const transcribe = vi.fn(async () => "Abrid vuestras Biblias en Juan capítulo tres")
-    const transcribeDetect = vi.fn(async () => ({ text: "Abrid vuestras Biblias en Juan capítulo tres", language: "es", prob: 0.95 }))
+    type Opts = { language: string; prompt: string; draft?: boolean }
+    const transcribe = vi.fn(async (_pcm: string, _o: Opts) => "Abrid vuestras Biblias en Juan capítulo tres")
+    const transcribeDetect = vi.fn(async (_pcm: string, _o: Opts) => ({ text: "Abrid vuestras Biblias en Juan capítulo tres", language: "es", prob: 0.95 }))
     const l = new Listener({ start: async () => ({ model: "x" }), stop: async () => {}, transcribe, transcribeDetect })
     await phrase(l, 6)
-    expect(transcribeDetect.mock.calls[0][1].language).toBe("auto")
+    expect(transcribeDetect.mock.calls[0]?.[1].language).toBe("auto")
     expect(l.state.detected).toBeUndefined()
     for (let i = 0; i < 3; i++) await phrase(l, 6)
     expect(l.state.detected).toBe("es")
     expect(activeLanguage()).toBe("es")
     await phrase(l, 6)
-    expect(transcribe.mock.calls.at(-1)![1].language).toBe("es")
+    expect(transcribe.mock.calls.at(-1)?.[1].language).toBe("es")
     // Spanish accents aren't taken for whisper's mistakes once Spanish is locked
     expect(l.state.lines.at(-1)?.text).toContain("capítulo")
   })
