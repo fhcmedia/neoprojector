@@ -8,6 +8,7 @@ import {
 } from "react"
 import { mountGradflow, type GradflowConfig } from "./engines/gradflow-gl"
 import { BACKGROUND_FADE_MS } from "./background-crossfade"
+import { IMAGE_ENGINE, parseImageConfig, type ImageConfig } from "./image"
 import type { BackgroundSnapshot } from "@/bindings/neoprojector/services/displays"
 
 // One hidden GradFlow canvas drives every preview tile in the main window.
@@ -44,6 +45,37 @@ function parseGradflow(snap: BackgroundSnapshot | null): GradflowConfig | null {
   }
 }
 
+// Paints a picture background into the source canvas the way ImageBG lays
+// it out on the output (fit, blur, darken), so previews match the screen.
+// Blur is in output pixels: scaled down to this 640-wide canvas.
+export function drawImageBackground(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  cfg: ImageConfig,
+  w: number,
+  h: number,
+  outputWidth = 1920
+) {
+  ctx.fillStyle = "#000"
+  ctx.fillRect(0, 0, w, h)
+  const iw = img.naturalWidth || 1
+  const ih = img.naturalHeight || 1
+  const scale = cfg.fit === "cover" ? Math.max(w / iw, h / ih) : Math.min(w / iw, h / ih)
+  const dw = iw * scale
+  const dh = ih * scale
+  const blur = (cfg.blur * w) / outputWidth
+  // blurred: draw a little larger so the soft edge doesn't show black
+  const grow = blur > 0 ? blur * 4 : 0
+  ctx.save()
+  if (blur > 0) ctx.filter = `blur(${blur}px)`
+  ctx.drawImage(img, (w - dw) / 2 - grow / 2, (h - dh) / 2 - grow / 2, dw + grow, dh + grow)
+  ctx.restore()
+  if (cfg.dim > 0) {
+    ctx.fillStyle = `rgba(0,0,0,${cfg.dim})`
+    ctx.fillRect(0, 0, w, h)
+  }
+}
+
 // BackgroundStage renders the resolved background once into an offscreen
 // 16:9 source canvas and publishes it for mirrors. Mount it once at the
 // preview pane root.
@@ -63,7 +95,11 @@ export function BackgroundStage({
   // changes, not on every parent render (same guard discipline as the
   // service-background bridge).
   const config = useMemo(() => parseGradflow(background), [background])
-  const key = config
+  const image = useMemo(
+    () => (background?.engine === IMAGE_ENGINE ? parseImageConfig(background.config_json) : null),
+    [background]
+  )
+  const key = config || image
     ? `${background?.engine}:${background?.config_json}`
     : "none"
   const cfgRef = useRef<GradflowConfig | null>(config)
@@ -73,6 +109,27 @@ export function BackgroundStage({
     const src = sourceRef.current.current
     const canvas = canvasRef.current
     src.version += 1
+    // a picture: drawn once into the 2D source canvas when it has loaded
+    if (canvas && image) {
+      src.current = canvas
+      src.ready = false
+      const version = src.version
+      const img = new Image()
+      let gone = false
+      const done = () => {
+        if (gone || src.version !== version) return
+        const ctx = canvas.getContext("2d")
+        if (ctx && img.naturalWidth) drawImageBackground(ctx, img, image, canvas.width, canvas.height)
+        src.ready = true
+      }
+      img.onload = done
+      img.onerror = done // missing picture: black, never a stuck preview
+      img.src = `/media-asset/${image.mediaId}`
+      return () => {
+        gone = true
+        src.current = null
+      }
+    }
     if (!canvas || !cfgRef.current) {
       src.current = null
       src.ready = true
@@ -114,8 +171,16 @@ export function BackgroundStage({
           pointerEvents: "none",
         }}
       >
-        {config && (
-          <canvas ref={canvasRef} style={{ width: "100%", height: "100%" }} />
+        {/* keyed: a canvas used for WebGL can't give a 2D context, so a
+            switch between shader and picture gets a fresh one */}
+        {(config || image) && (
+          <canvas
+            key={image ? "image" : "gl"}
+            ref={canvasRef}
+            width={image ? 640 : undefined}
+            height={image ? 360 : undefined}
+            style={{ width: "100%", height: "100%" }}
+          />
         )}
       </div>
       {children}

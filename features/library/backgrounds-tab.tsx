@@ -55,22 +55,25 @@ export function BackgroundsTab({ search, onOpen }: Props) {
   async function addImages(paths: string[]) {
     const images = paths.filter(isImagePath)
     const skipped = paths.length - images.length
-    setNote(skipped ? `${skipped} file${skipped > 1 ? "s" : ""} skipped: only pictures can be backgrounds (PNG, JPG, GIF, WebP, BMP).` : "")
+    const skippedNote = skipped ? `${skipped} file${skipped > 1 ? "s" : ""} skipped: only pictures can be backgrounds (PNG, JPG, GIF, WebP, BMP).` : ""
+    setNote(skippedNote)
     if (!images.length) return
     setAdding(true)
     try {
       const media = await Media.ImportFiles(images)
       qc.invalidateQueries({ queryKey: ["media", "list"] })
-      let last
+      let added = 0
       for (const m of media.filter((x) => x.type === "image")) {
-        last = await createMut.mutateAsync({
+        await createMut.mutateAsync({
           name: nameFromTitle(m.title),
           engine: IMAGE_ENGINE,
           configJSON: JSON.stringify({ mediaId: m.id, ...DEFAULT_IMAGE_CONFIG }),
         })
+        added++
       }
-      // one picture: open it to adjust; several: they're all in the grid
-      if (last && images.length === 1) onOpen(last as BackgroundDoc)
+      // stay on the grid: the new pictures show there, ready to drag onto the
+      // schedule (click one to darken / blur it)
+      if (added) setNote(`Added ${added} picture background${added > 1 ? "s" : ""}. Drag onto a schedule section or item to use it. ${skippedNote}`.trim())
     } catch (e) {
       setNote(`Couldn't add the picture: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
