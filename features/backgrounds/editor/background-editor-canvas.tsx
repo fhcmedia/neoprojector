@@ -9,15 +9,15 @@ import { useBackgroundEditor } from "./background-editor"
 // audience aspect so composition reads true, and the surrounding
 // app background keeps it visually anchored as a preview.
 export function BackgroundEditorCanvas() {
-  const { id, config, isLoading } = useBackgroundEditor()
+  const { id, engine, configJSON, isLoading } = useBackgroundEditor()
 
   const snapshot = useMemo(
     () => ({
       background_id: id,
-      engine: "gradflow",
-      config_json: JSON.stringify(config),
+      engine,
+      config_json: configJSON,
     }),
-    [id, config]
+    [id, engine, configJSON]
   )
 
   if (isLoading) {

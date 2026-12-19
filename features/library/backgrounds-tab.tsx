@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { libraryDragProps } from "@/features/schedule/library-drag"
 import { AnimatePresence, motion } from "motion/react"
-import { RotateCcwIcon, Trash2Icon, XIcon } from "lucide-react"
+import { Loader2Icon, RotateCcwIcon, Trash2Icon, XIcon } from "lucide-react"
+import { Events } from "@wailsio/runtime"
+import { useQueryClient } from "@tanstack/react-query"
+import { Service as Media } from "@/bindings/neoprojector/services/media"
+import { openFilesSafe } from "@/lib/open-files"
+import {
+  DEFAULT_IMAGE_CONFIG,
+  IMAGE_ENGINE,
+  IMAGE_PATTERN,
+  isImagePath,
+  nameFromTitle,
+} from "@/features/backgrounds/image"
 import { cn } from "@/lib/utils"
 import { useDebounce } from "@/hooks/use-debounce"
 import {
@@ -28,11 +39,69 @@ type Props = {
 // Seeds carry a Default badge (Edited when shadowed); deleting a
 // shadow restores the seed, deleting a user row removes it (schedule
 // assignments pointing at it fall back to inherit).
+// Picture files dropped here (from Explorer / Finder) become backgrounds:
+// each is imported into Media, then gets its own image background.
+const DROP_TARGET = "library-backgrounds"
+
 export function BackgroundsTab({ search, onOpen }: Props) {
   const { data: backgrounds, rows, isLoading } = useBackgrounds()
   const createMut = useCreateBackground()
   const deleteMut = useDeleteBackground()
   const debounced = useDebounce(search, 200)
+  const qc = useQueryClient()
+  const [adding, setAdding] = useState(false)
+  const [note, setNote] = useState("")
+
+  async function addImages(paths: string[]) {
+    const images = paths.filter(isImagePath)
+    const skipped = paths.length - images.length
+    setNote(skipped ? `${skipped} file${skipped > 1 ? "s" : ""} skipped: only pictures can be backgrounds (PNG, JPG, GIF, WebP, BMP).` : "")
+    if (!images.length) return
+    setAdding(true)
+    try {
+      const media = await Media.ImportFiles(images)
+      qc.invalidateQueries({ queryKey: ["media", "list"] })
+      let last
+      for (const m of media.filter((x) => x.type === "image")) {
+        last = await createMut.mutateAsync({
+          name: nameFromTitle(m.title),
+          engine: IMAGE_ENGINE,
+          configJSON: JSON.stringify({ mediaId: m.id, ...DEFAULT_IMAGE_CONFIG }),
+        })
+      }
+      // one picture: open it to adjust; several: they're all in the grid
+      if (last && images.length === 1) onOpen(last as BackgroundDoc)
+    } catch (e) {
+      setNote(`Couldn't add the picture: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setAdding(false)
+    }
+  }
+  const addImagesRef = useRef(addImages)
+  addImagesRef.current = addImages
+
+  useEffect(() => {
+    const off = Events.On("media:files-dropped", (event: { data?: { target_id?: string; paths?: string[] } }) => {
+      const data = event?.data ?? {}
+      if (data.target_id !== DROP_TARGET || !data.paths?.length) return
+      void addImagesRef.current(data.paths)
+    })
+    return () => {
+      off?.()
+    }
+  }, [])
+
+  async function pickImages() {
+    const picked = await openFilesSafe({
+      Title: "Add picture backgrounds",
+      AllowsMultipleSelection: true,
+      CanChooseFiles: true,
+      CanChooseDirectories: false,
+      Filters: [{ DisplayName: "Images", Pattern: IMAGE_PATTERN }],
+    })
+    const paths = Array.isArray(picked) ? picked : picked ? [picked] : []
+    await addImages(paths)
+  }
 
   const filtered = useMemo(() => {
     const list = backgrounds ?? []
@@ -44,7 +113,16 @@ export function BackgroundsTab({ search, onOpen }: Props) {
   if (isLoading) return <Empty>Loading…</Empty>
 
   return (
-    <div className="h-full w-full overflow-y-auto p-3">
+    <div
+      data-file-drop-target={DROP_TARGET}
+      className="relative h-full w-full overflow-y-auto p-3 [&.file-drop-target-active]:bg-foreground/5 [&.file-drop-target-active]:outline [&.file-drop-target-active]:outline-1 [&.file-drop-target-active]:-outline-offset-1 [&.file-drop-target-active]:outline-foreground/40"
+    >
+      {(adding || note) && (
+        <div className="mb-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          {adding && <Loader2Icon className="size-3 animate-spin" />}
+          {adding ? "Adding pictures…" : note}
+        </div>
+      )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
         <AnimatePresence initial={false}>
           {filtered.map((b) => (
@@ -81,6 +159,11 @@ export function BackgroundsTab({ search, onOpen }: Props) {
               { onSuccess: (created) => onOpen(created as BackgroundDoc) }
             )
           }
+        />
+        <AddTile
+          label="Add picture"
+          sublabel="Or drop images here"
+          onClick={() => void pickImages()}
         />
       </div>
       {filtered.length === 0 && (

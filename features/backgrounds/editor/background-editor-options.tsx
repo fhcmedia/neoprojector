@@ -1,4 +1,9 @@
-import { ArrowLeftIcon, RotateCcwIcon } from "lucide-react"
+import { useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { ArrowLeftIcon, ImageIcon, Loader2Icon, RotateCcwIcon } from "lucide-react"
+import { Service as Media } from "@/bindings/neoprojector/services/media"
+import { openFilesSafe } from "@/lib/open-files"
+import { IMAGE_ENGINE, IMAGE_PATTERN, isImagePath, type ImageConfig } from "@/features/backgrounds/image"
 import { Input } from "@/components/input"
 import {
   ColorField,
@@ -23,8 +28,11 @@ export function BackgroundEditorOptions() {
     isLoading,
     name,
     setName,
+    engine,
     config,
     setConfig,
+    image,
+    setImage,
     restoreSeed,
     onClose,
   } = useBackgroundEditor()
@@ -74,6 +82,9 @@ export function BackgroundEditorOptions() {
         </div>
       )}
 
+      {engine === IMAGE_ENGINE ? (
+        <ImageOptions image={image} setImage={setImage} />
+      ) : (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <Section title="Shader">
           <FieldLabel>Type</FieldLabel>
@@ -140,6 +151,119 @@ export function BackgroundEditorOptions() {
           />
         </Section>
       </div>
+      )}
     </div>
+  )
+}
+
+// Image backgrounds: the picture (replaceable), how it fills the screen,
+// and dim / blur so lyrics on top stay readable.
+function ImageOptions({
+  image,
+  setImage,
+}: {
+  image: ImageConfig | null
+  setImage: (patch: Partial<ImageConfig>) => void
+}) {
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState(false)
+
+  async function replace() {
+    const picked = await openFilesSafe({
+      Title: "Choose a picture",
+      AllowsMultipleSelection: false,
+      CanChooseFiles: true,
+      CanChooseDirectories: false,
+      Filters: [{ DisplayName: "Images", Pattern: IMAGE_PATTERN }],
+    })
+    const path = Array.isArray(picked) ? picked[0] : picked
+    if (!path || !isImagePath(path)) return
+    setBusy(true)
+    try {
+      const [m] = await Media.ImportFiles([path])
+      if (m) setImage({ mediaId: m.id })
+      qc.invalidateQueries({ queryKey: ["media", "list"] })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!image) {
+    return (
+      <div className="p-3 text-[11px] text-muted-foreground">
+        This background's picture is missing. Delete it and drop the picture onto Backgrounds again.
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <Section title="Picture">
+        <button
+          type="button"
+          onClick={replace}
+          disabled={busy}
+          className="flex h-7 items-center justify-center gap-1.5 rounded border border-border/50 px-2.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+        >
+          {busy ? <Loader2Icon className="size-3 animate-spin" /> : <ImageIcon className="size-3" />}
+          Replace picture…
+        </button>
+      </Section>
+
+      <Section title="Fit">
+        <div className="grid grid-cols-2 gap-1">
+          {(
+            [
+              ["cover", "Fill screen"],
+              ["contain", "Whole picture"],
+            ] as const
+          ).map(([fit, label]) => (
+            <button
+              key={fit}
+              type="button"
+              onClick={() => setImage({ fit })}
+              className={
+                "h-7 rounded border border-border/50 text-[11px] " +
+                (image.fit === fit ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Readability">
+        <Slider label="Darken" value={Math.round(image.dim * 100)} max={90} unit="%" onChange={(v) => setImage({ dim: v / 100 })} />
+        <Slider label="Blur" value={image.blur} max={40} unit="px" onChange={(v) => setImage({ blur: v })} />
+      </Section>
+    </div>
+  )
+}
+
+function Slider({
+  label,
+  value,
+  max,
+  unit,
+  onChange,
+}: {
+  label: string
+  value: number
+  max: number
+  unit: string
+  onChange: (v: number) => void
+}) {
+  return (
+    <label className="flex flex-col gap-0.5">
+      <span className="flex justify-between">
+        <FieldLabel>{label}</FieldLabel>
+        <span className="text-[10px] text-muted-foreground">
+          {value}
+          {unit}
+        </span>
+      </span>
+      <input type="range" min={0} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
   )
 }

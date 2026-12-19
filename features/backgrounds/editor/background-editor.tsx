@@ -17,6 +17,11 @@ import {
   isDefaultBackgroundId,
   defaultBackgrounds,
 } from "@/features/backgrounds/presets"
+import {
+  IMAGE_ENGINE,
+  parseImageConfig,
+  type ImageConfig,
+} from "@/features/backgrounds/image"
 
 // Editable gradflow knobs. Colors are hex strings (gradflow accepts
 // string | RGB); type is one of its fixed shader set.
@@ -81,8 +86,15 @@ type BackgroundEditorCtx = {
   isLoading: boolean
   name: string
   setName: (v: string) => void
+  /** "gradflow" (animated shader) or "image" (a picture from Media) */
+  engine: string
   config: GradflowConfig
   setConfig: (patch: Partial<GradflowConfig>) => void
+  /** image backgrounds only (engine "image") */
+  image: ImageConfig | null
+  setImage: (patch: Partial<ImageConfig>) => void
+  /** the working config as saved/rendered, whatever the engine */
+  configJSON: string
   restoreSeed: () => void
   onClose: () => void
 }
@@ -118,6 +130,8 @@ export function BackgroundEditorProvider({
   // edits).
   const [name, setName] = useState("")
   const [config, setConfigState] = useState<GradflowConfig>(FALLBACK_CONFIG)
+  const [engine, setEngine] = useState("gradflow")
+  const [image, setImageState] = useState<ImageConfig | null>(null)
   const lastLoadedIdRef = useRef<number | null>(null)
   // True for exactly one render after the load effect hydrates state.
   // The autosave effect below runs in the SAME commit as the load
@@ -131,12 +145,21 @@ export function BackgroundEditorProvider({
     lastLoadedIdRef.current = id
     justLoadedRef.current = true
     setName(doc.name)
+    setEngine(doc.engine)
     setConfigState(parseGradflowConfig(doc.config_json))
+    setImageState(doc.engine === IMAGE_ENGINE ? parseImageConfig(doc.config_json) : null)
   }, [doc, id])
 
   const setConfig = useCallback((patch: Partial<GradflowConfig>) => {
     setConfigState((c) => ({ ...c, ...patch }))
   }, [])
+  const setImage = useCallback((patch: Partial<ImageConfig>) => {
+    setImageState((c) => (c ? { ...c, ...patch } : c))
+  }, [])
+
+  // what's saved and previewed: the image settings for a picture, else the shader knobs
+  const isImage = engine === IMAGE_ENGINE
+  const configJSON = isImage ? JSON.stringify(image ?? {}) : JSON.stringify(config)
 
   // A save still waiting out the debounce is sent at once when the
   // editor closes instead of being dropped with its timer.
@@ -153,8 +176,10 @@ export function BackgroundEditorProvider({
       justLoadedRef.current = false
       return
     }
-    const live = JSON.stringify(config)
-    const savedConfig = JSON.stringify(parseGradflowConfig(doc.config_json))
+    const live = configJSON
+    const savedConfig = isImage
+      ? JSON.stringify(parseImageConfig(doc.config_json) ?? {})
+      : JSON.stringify(parseGradflowConfig(doc.config_json))
     const trimmedName = name.trim()
     if (live === savedConfig && (trimmedName === doc.name || !trimmedName)) {
       return
@@ -162,7 +187,7 @@ export function BackgroundEditorProvider({
     const input = {
       id,
       name: trimmedName || doc.name,
-      engine: "gradflow",
+      engine,
       configJSON: live,
     }
     const save = () => {
@@ -175,7 +200,7 @@ export function BackgroundEditorProvider({
     return () => window.clearTimeout(handle)
     // Mutations are stable; keyed off content only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config, name, doc, id, isSeed])
+  }, [configJSON, name, doc, id, isSeed])
 
   // Restore: drop the shadow row, reseed the working copy from the
   // pristine seed so the canvas snaps back instantly (the list
@@ -190,7 +215,9 @@ export function BackgroundEditorProvider({
     const seed = defaultBackgrounds.find((b) => b.id === id)
     if (seed) {
       setName(seed.name)
+      setEngine(seed.engine)
       setConfigState(parseGradflowConfig(seed.config_json))
+      setImageState(seed.engine === IMAGE_ENGINE ? parseImageConfig(seed.config_json) : null)
     }
   }, [isSeed, isShadowed, id, deleteMut])
 
@@ -203,8 +230,12 @@ export function BackgroundEditorProvider({
         isLoading,
         name,
         setName,
+        engine,
         config,
         setConfig,
+        image,
+        setImage,
+        configJSON,
         restoreSeed,
         onClose,
       }}

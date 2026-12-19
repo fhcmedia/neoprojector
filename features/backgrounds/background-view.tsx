@@ -1,5 +1,7 @@
 import { useEffect, useMemo } from "react"
 import { GradflowGL } from "@/features/backgrounds/engines/gradflow-gl"
+import { ImageBG } from "@/features/backgrounds/engines/image-bg"
+import { IMAGE_ENGINE, parseImageConfig } from "@/features/backgrounds/image"
 import type { BackgroundSnapshot } from "@/bindings/neoprojector/services/displays"
 
 // BackgroundView renders one resolved background snapshot full-bleed.
@@ -8,7 +10,8 @@ import type { BackgroundSnapshot } from "@/bindings/neoprojector/services/displa
 // surface shows pixel-identical backgrounds.
 //
 // Engine dispatch: "gradflow" parses config_json as a gradflow
-// GradientConfigInput. Unknown engines and corrupt config render
+// GradientConfigInput; "image" shows a picture from the media library
+// (features/backgrounds/image.ts). Unknown engines and corrupt config render
 // black — never throw; a bad row must not take an output window down
 // mid-service.
 export function BackgroundView({
@@ -22,6 +25,10 @@ export function BackgroundView({
   // or immediately for the black fallback).
   onReady?: () => void
 }) {
+  const image = useMemo(
+    () => (background.engine === IMAGE_ENGINE ? parseImageConfig(background.config_json) : null),
+    [background.engine, background.config_json]
+  )
   const config = useMemo(() => {
     if (background.engine !== "gradflow") return null
     try {
@@ -33,9 +40,17 @@ export function BackgroundView({
   }, [background.engine, background.config_json])
 
   useEffect(() => {
-    if (!config) onReady?.()
+    if (!config && !image) onReady?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config])
+  }, [config, image])
+
+  if (image) {
+    return (
+      <div className={className} style={{ position: "absolute", inset: 0 }}>
+        <ImageBG config={image} onReady={onReady} />
+      </div>
+    )
+  }
 
   if (!config) {
     return (
