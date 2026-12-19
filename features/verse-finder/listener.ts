@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { getSavedAudioInput, openInput } from "@/features/settings/audio-input-panel"
 import { digitsFromWords, refText, spotRefs, type SpottedRef } from "./spot-refs"
+import { type Voice, voiceOf } from "./voice"
 import { type Votes, applyCorrections, decide, hasBible, langName, learnFromSong, lyricNames, sureCorrections, vote } from "./song-learn"
 
 // The live listener: opens the chosen audio input, cuts the sermon into
@@ -11,7 +12,8 @@ import { type Votes, applyCorrections, decide, hasBible, langName, learnFromSong
 // the final text replaces them. One instance for the whole app: it keeps
 // listening when the panel is closed.
 
-export type Line = { id: number; text: string; at: number; refs: SpottedRef[] }
+/** voice: low (male) or high (female) by pitch, when Voices is on */
+export type Line = { id: number; text: string; at: number; refs: SpottedRef[]; voice?: Voice }
 /** confidence: 0-100, how sure it is the preacher meant this verse */
 export type HeardRef = SpottedRef & { key: string; text: string; at: number; count: number; quoted?: boolean; spoken?: boolean; confidence: number }
 
@@ -289,6 +291,8 @@ export const quoteFinding = flag("neoprojector.verseai.quotes", true)
 export const songLearning = flag("neoprojector.verseai.songLearn", true)
 /** while a song is on screen: no verse pop-ups (lyrics often quote Scripture) */
 export const songPause = flag("neoprojector.verseai.songPause", true)
+/** colour transcript lines by voice pitch: blue low (male), pink high (female); off unless turned on */
+export const voiceColors = flag("neoprojector.verseai.voices", false)
 
 const WORDS_KEY = "neoprojector.verseai.wordsToKnow"
 /** names and words typed in by the operator (pastor, church, places) */
@@ -893,12 +897,15 @@ export class Listener {
       const k = ++this.written
       const r = this.done.get(k)!
       this.done.delete(k)
+      const audio = this.inflight.get(k)
       this.inflight.delete(k)
+      // pitch of the line's audio (a few ms); not for singing, where the melody sets the pitch
+      const voice = voiceColors.get() && audio && !this.song ? voiceOf(audio) : undefined
       this.finalsDone++
       this.set({ latency: this.state.latency ? this.state.latency * 0.6 + r.ms * 0.4 : r.ms })
       const dropped = !r.text ? "empty" : isJunk(r.text, otherLetters()) ? "junk" : undefined
       this.set({ phrase: { n: this.finalsDone, sec: Math.round(r.sec * 10) / 10, ms: Math.round(r.ms), text: r.text, dropped } })
-      if (!dropped) this.addLine(this.fix(r.text))
+      if (!dropped) this.addLine(this.fix(r.text), voice)
     }
     this.active--
     if (this.draft && (this.seg.length || this.finals.length || this.inflight.size)) this.partial() // redraft what's still unwritten
@@ -915,7 +922,7 @@ export class Listener {
   /** each Bible's verses per chapter, once loaded */
   private counts: Partial<Record<"RST" | "KJV", Record<string, number[] | undefined>>> = {}
 
-  private addLine(text: string) {
+  private addLine(text: string, voice?: Voice) {
     if (this.song && songLearning.get()) {
       // sung: learn what it misheard against the lyrics, don't learn the song's words as the preacher's
       const found = learnFromSong(text, `${this.song.lyrics}\n${this.song.prev}`)
@@ -964,7 +971,7 @@ export class Listener {
       else refs.push({ ...r, key, text: key, at: now, count: 1, spoken: true, confidence: c })
     }
     refs.sort((a, b) => b.at - a.at)
-    const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found }].slice(-MAX_LINES)
+    const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found, voice }].slice(-MAX_LINES)
     this.set({ lines, refs: refs.slice(0, 30), partial: "" })
     if (!this.song) learn(text)
     this.findQuotes(this.recentText(text), true, text)

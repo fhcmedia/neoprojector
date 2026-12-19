@@ -11,7 +11,7 @@ import { AudioInputPanel } from "@/features/settings/audio-input-panel"
 import { cn } from "@/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import type { ModelStatus } from "@/bindings/neoprojector/services/verseai/models"
-import { type QuoteMatch, getAutoStart, getLanguage, getListener, setLanguage, setListenerEngine, useListenState, type Listener } from "./listener"
+import { type QuoteMatch, getAutoStart, getLanguage, getListener, setLanguage, setListenerEngine, useListenState, voiceColors, type Listener } from "./listener"
 import { langName } from "./song-learn"
 import { useLive } from "@/features/live/live-context"
 import type { SlotValue } from "@/features/templates/types"
@@ -273,6 +273,11 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
   const [smart, setSmart] = useState(false)
   const [verses, setVerses] = useState(getVersesOpen)
   const [popups, setPopups] = useVersePopups()
+  const [voices, setVoicesState] = useState(voiceColors.get)
+  const setVoices = (on: boolean) => {
+    setVoicesState(on)
+    voiceColors.set(on)
+  }
   // minimise to a small bar, and hide the parts the operator doesn't want
   const [min, setMinState] = useState(() => localStorage.getItem(MIN_KEY) === "1")
   const setMin = (on: boolean) => {
@@ -474,6 +479,25 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
             {popups ? <BellOffIcon className="size-3.5" /> : <BellRingIcon className="size-3.5" />}
             {popups ? "Stop verses" : "Show verses"}
           </button>
+          <button
+            type="button"
+            onClick={() => setVoices(!voices)}
+            title={
+              voices
+                ? "Voices on: new lines are highlighted blue for a low (male) voice, pink for a high (female) voice. By pitch only, so it can be wrong; unclear lines stay plain. Click to turn off"
+                : "Highlight lines by voice: blue for a low (male) voice, pink for a high (female) voice"
+            }
+            className={cn(
+              "flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs",
+              voices ? "border-border/50 bg-muted text-foreground" : "border-border/50 text-muted-foreground hover:bg-muted hover:text-foreground"
+            )}
+          >
+            <span className="flex">
+              <span className="size-2 rounded-full bg-sky-500" />
+              <span className="-ml-0.5 size-2 rounded-full bg-pink-500" />
+            </span>
+            Voices {voices ? "on" : "off"}
+          </button>
         </div>
         {on && !hide.status && (
           <div className="space-y-1">
@@ -544,7 +568,14 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
           </div>
         )}
         {s.lines.map((line) => (
-          <p key={line.id}>
+          <p
+            key={line.id}
+            className={cn(
+              voices && line.voice && "-mx-1.5 rounded border-l-2 px-1.5",
+              voices && line.voice === "male" && "border-sky-500 bg-sky-500/15",
+              voices && line.voice === "female" && "border-pink-500 bg-pink-500/15"
+            )}
+          >
             <Marked text={line.text} />
             {!hide.tags && line.refs.map((r) => (
               <button
