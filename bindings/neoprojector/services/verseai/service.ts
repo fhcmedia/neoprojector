@@ -96,9 +96,20 @@ export function Transcribe(pcm: string, opts: $models.TranscribeOptions): $Cance
     return $Call.ByID(1028516886, pcm, opts);
 }
 
+/**
+ * TranscribeDetect is Transcribe that also says which language whisper heard
+ * when opts.Language is "auto" (Live sermon's Auto language setting).
+ */
+export function TranscribeDetect(pcm: string, opts: $models.TranscribeOptions): $CancellablePromise<$models.Heard> {
+    return $Call.ByID(2372692945, pcm, opts).then(($result: any) => {
+        return $$createType5($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = $models.Hardware.createFrom;
 const $$createType1 = $models.ModelStatus.createFrom;
 const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = $models.Recommendation.createFrom;
 const $$createType4 = $models.ListenInfo.createFrom;
+const $$createType5 = $models.Heard.createFrom;

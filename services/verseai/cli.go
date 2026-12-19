@@ -14,7 +14,7 @@ import (
 
 // transcribeCLI runs whisper-cli on one phrase (used when whisper-server
 // crashes on this computer). One at a time; greedy decoding for speed.
-func (l *listener) transcribeCLI(pcm []byte, opts TranscribeOptions) (string, error) {
+func (l *listener) transcribeCLI(pcm []byte, opts TranscribeOptions) (Heard, error) {
 	var model string
 	var threads int
 	if opts.Draft && l.draftModel != "" {
@@ -33,13 +33,13 @@ func (l *listener) transcribeCLI(pcm []byte, opts TranscribeOptions) (string, er
 		}
 	}
 	exe, fallback := l.exes()
-	text, err := l.runCLI(exe, model, threads, pcm, opts)
+	h, err := l.runCLI(exe, model, threads, pcm, opts)
 	if err != nil && fallback != "" {
 		l.logs.Write([]byte("graphics-card speech failed, switching to the processor: " + err.Error() + "\n"))
 		l.useFallback(exe)
 		return l.runCLI(fallback, model, threads, pcm, opts)
 	}
-	return text, err
+	return h, err
 }
 
 func (l *listener) exes() (string, string) {
@@ -75,10 +75,10 @@ func audioCtx(pcmBytes int) int {
 	return n
 }
 
-func (l *listener) runCLI(cli, model string, threads int, pcm []byte, opts TranscribeOptions) (string, error) {
+func (l *listener) runCLI(cli, model string, threads int, pcm []byte, opts TranscribeOptions) (Heard, error) {
 	f, err := os.CreateTemp("", "neoprojector-phrase-*.wav")
 	if err != nil {
-		return "", err
+		return Heard{}, err
 	}
 	defer os.Remove(f.Name())
 	f.Write(wavHeader(len(pcm)))
@@ -90,7 +90,11 @@ func (l *listener) runCLI(cli, model string, threads int, pcm []byte, opts Trans
 	}
 	// greedy, no temperature fallback: on music and noise the fallback re-decoded a
 	// phrase up to 5 more times (seconds each); loops are collapsed afterwards instead
-	args := []string{"-m", model, "-f", f.Name(), "-l", lang, "-t", fmt.Sprint(threads), "-nt", "-np", "-nf", "-sns", "-bs", "1", "-bo", "1", "-ac", fmt.Sprint(audioCtx(len(pcm)))}
+	args := []string{"-m", model, "-f", f.Name(), "-l", lang, "-t", fmt.Sprint(threads), "-nt", "-nf", "-sns", "-bs", "1", "-bo", "1", "-ac", fmt.Sprint(audioCtx(len(pcm)))}
+	// -np hides the "auto-detected language" line on stderr: keep it when asked to detect
+	if lang != "auto" {
+		args = append(args, "-np")
+	}
 	if p := strings.TrimSpace(opts.Prompt); p != "" {
 		args = append(args, "--prompt", p)
 	}
@@ -102,7 +106,7 @@ func (l *listener) runCLI(cli, model string, threads int, pcm []byte, opts Trans
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	background(cmd)
 	if err := cmd.Start(); err != nil {
-		return "", err
+		return Heard{}, err
 	}
 	// normal priority: it's live, and 12 of the PC's 24 threads still leave projection plenty
 	if err := cmd.Wait(); err != nil {
@@ -110,9 +114,13 @@ func (l *listener) runCLI(cli, model string, threads int, pcm []byte, opts Trans
 		if i := strings.LastIndex(tail, "\n"); i >= 0 {
 			tail = tail[i+1:]
 		}
-		return "", fmt.Errorf("speech recognition failed (%v): %s", err, tail)
+		return Heard{}, fmt.Errorf("speech recognition failed (%v): %s", err, tail)
 	}
-	return cleanText(out.String()), nil
+	h := Heard{Text: cleanText(out.String())}
+	if lang == "auto" {
+		h.Language, h.Prob = cliLang(errb.String())
+	}
+	return h, nil
 }
 
 // cleanText: whisper's output on one line, with its loops removed.

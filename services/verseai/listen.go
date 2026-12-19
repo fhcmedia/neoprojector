@@ -340,20 +340,27 @@ type TranscribeOptions struct {
 // Transcribe turns audio into text. pcm is base64 of 16-bit little-endian
 // mono samples at 16 kHz (at most 30 seconds).
 func (s *Service) Transcribe(pcm string, opts TranscribeOptions) (string, error) {
+	h, err := s.TranscribeDetect(pcm, opts)
+	return h.Text, err
+}
+
+// TranscribeDetect is Transcribe that also says which language whisper heard
+// when opts.Language is "auto" (Live sermon's Auto language setting).
+func (s *Service) TranscribeDetect(pcm string, opts TranscribeOptions) (Heard, error) {
 	s.lmu.Lock()
 	l := s.listen
 	s.lmu.Unlock()
 	if l == nil {
-		return "", errors.New("listening is off")
+		return Heard{}, errors.New("listening is off")
 	}
 	select {
 	case <-l.done:
-		return "", fmt.Errorf("speech recognition stopped: %s", l.logs.last())
+		return Heard{}, fmt.Errorf("speech recognition stopped: %s", l.logs.last())
 	default:
 	}
 	raw, err := base64.StdEncoding.DecodeString(pcm)
 	if err != nil {
-		return "", err
+		return Heard{}, err
 	}
 	if len(raw) > 30*16000*2 {
 		raw = raw[len(raw)-30*16000*2:]
@@ -365,15 +372,22 @@ func (s *Service) Transcribe(pcm string, opts TranscribeOptions) (string, error)
 		keepPhrase(raw)
 	}
 	if l.ws != nil {
-		return l.transcribeSherpa(raw)
+		// GigaAM knows Russian only
+		text, err := l.transcribeSherpa(raw)
+		return Heard{Text: text}, err
 	}
 	if l.cli != "" {
 		return l.transcribeCLI(raw, opts)
 	}
-	return transcribe(l.url, raw, opts)
+	return transcribeHeard(l.url, raw, opts)
 }
 
 func transcribe(base string, pcm []byte, opts TranscribeOptions) (string, error) {
+	h, err := transcribeHeard(base, pcm, opts)
+	return h.Text, err
+}
+
+func transcribeHeard(base string, pcm []byte, opts TranscribeOptions) (Heard, error) {
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
 	fw, _ := w.CreateFormFile("file", "audio.wav")
@@ -383,8 +397,13 @@ func transcribe(base string, pcm []byte, opts TranscribeOptions) (string, error)
 	if lang == "" {
 		lang = "auto"
 	}
+	// verbose_json carries the language whisper detected; only needed for "auto"
+	format := "json"
+	if lang == "auto" {
+		format = "verbose_json"
+	}
 	for k, v := range map[string]string{
-		"response_format": "json",
+		"response_format": format,
 		"temperature":     "0",
 		"temperature_inc": "0", // no slow retries at higher temperatures: the next stretch is already waiting
 		"language":        lang,
@@ -403,24 +422,35 @@ func transcribe(base string, pcm []byte, opts TranscribeOptions) (string, error)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return Heard{}, err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("speech recognition said %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return Heard{}, fmt.Errorf("speech recognition said %s: %s", resp.Status, strings.TrimSpace(string(b)))
 	}
 	var out struct {
-		Text  string `json:"text"`
-		Error string `json:"error"`
+		Text     string             `json:"text"`
+		Error    string             `json:"error"`
+		Language string             `json:"language"`
+		Detected string             `json:"detected_language"`
+		Probs    map[string]float64 `json:"language_probabilities"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
-		return "", err
+		return Heard{}, err
 	}
 	if out.Error != "" {
-		return "", errors.New(out.Error)
+		return Heard{}, errors.New(out.Error)
 	}
-	return cleanText(out.Text), nil
+	h := Heard{Text: cleanText(out.Text)}
+	if lang == "auto" {
+		named := out.Detected
+		if named == "" {
+			named = out.Language
+		}
+		h.Language, h.Prob = bestLang(out.Probs, named)
+	}
+	return h, nil
 }
 
 func wavHeader(n int) []byte {

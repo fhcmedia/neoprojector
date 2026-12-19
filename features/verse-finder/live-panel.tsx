@@ -12,6 +12,9 @@ import { cn } from "@/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import type { ModelStatus } from "@/bindings/neoprojector/services/verseai/models"
 import { type QuoteMatch, getAutoStart, getLanguage, getListener, setLanguage, setListenerEngine, useListenState, type Listener } from "./listener"
+import { langName } from "./song-learn"
+import { useLive } from "@/features/live/live-context"
+import type { SlotValue } from "@/features/templates/types"
 
 // LiveSermon — the microphone button in the top bar (Windows only) and the
 // Live sermon panel it opens: start/stop listening, the audio check, what
@@ -69,6 +72,7 @@ function listener(): Listener {
       installed: async () => ((await VerseAI.Models()) as unknown as ModelStatus[]).filter((m) => m.kind === "speech" && m.installed).map((m) => m.id),
       stop: () => VerseAI.StopListening(),
       transcribe: (pcm, opts) => VerseAI.Transcribe(pcm, { ...opts, draft: !!opts.draft }),
+      transcribeDetect: (pcm, opts) => VerseAI.TranscribeDetect(pcm, { ...opts, draft: false }),
     })
   l.onDiag = (line) => DevLink.Log(line).catch(() => {})
   // every 2 minutes while listening: verse lookups done / failed
@@ -185,10 +189,19 @@ if (typeof window !== "undefined" && !(window as unknown as { __npErr?: boolean 
 
 let autoStarted = false // once per launch: a Stop press stays stopped
 
+const slotText = (v: SlotValue | undefined) => (!v ? "" : typeof v === "string" ? v : v.map((x) => x.text).join(""))
+
 export function LiveSermonButton() {
   const l = listener()
   const s = useListenState(l)
   const [open, setOpen] = useState(false)
+
+  // the song slide on screen: the listener learns from it while it's sung
+  const { live } = useLive()
+  const lyrics = live?.kind === "song" ? [live.fill.primary, live.fill.tertiary].map(slotText).filter(Boolean).join("\n") : ""
+  useEffect(() => {
+    l.setSong(lyrics || null)
+  }, [l, lyrics])
 
   // auto start (Settings › AI Verse Finder): a few seconds after launch, when a speech model is downloaded
   useEffect(() => {
@@ -345,6 +358,7 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
           className="h-7 rounded-md border border-border/50 bg-transparent px-1.5 text-[11px]"
           title="Language the preacher speaks"
         >
+          <option value="auto">{lang === "auto" ? (s.detected ? `Auto: ${langName(s.detected)}` : "Auto: listening…") : "Auto (any language)"}</option>
           <option value="ru">Русский</option>
           <option value="en">English</option>
           <option value="both">RU + EN</option>
@@ -460,7 +474,14 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
 
       {smart && (
         <div className="max-h-[55%] overflow-y-auto border-b border-border/50 px-3">
-          <SmartPanel l={l} />
+          <SmartPanel
+            l={l}
+            lang={lang}
+            onLang={(v) => {
+              setLang(v)
+              setLanguage(v)
+            }}
+          />
         </div>
       )}
 

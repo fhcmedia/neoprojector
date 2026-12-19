@@ -96,6 +96,47 @@ export class Hardware {
 }
 
 /**
+ * Heard is one phrase's text and, when whisper was asked to find the
+ * language itself ("auto"), the language it heard and how sure it was.
+ */
+export class Heard {
+    "text": string;
+
+    /**
+     * whisper's code ("ru", "en", "es"…); "" when not detected
+     */
+    "language": string;
+
+    /**
+     * 0..1; 0 when not detected
+     */
+    "prob": number;
+
+    /** Creates a new Heard instance. */
+    constructor($$source: Partial<Heard> = {}) {
+        if (!("text" in $$source)) {
+            this["text"] = "";
+        }
+        if (!("language" in $$source)) {
+            this["language"] = "";
+        }
+        if (!("prob" in $$source)) {
+            this["prob"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Heard instance from a string or object.
+     */
+    static createFrom($$source: any = {}): Heard {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Heard($$parsedSource as Partial<Heard>);
+    }
+}
+
+/**
  * Kind is what a model does in the pipeline.
  */
 export enum Kind {

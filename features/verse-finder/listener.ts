@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { getSavedAudioInput, openInput } from "@/features/settings/audio-input-panel"
 import { digitsFromWords, refText, spotRefs, type SpottedRef } from "./spot-refs"
+import { type Votes, applyCorrections, decide, hasBible, langName, learnFromSong, lyricNames, sureCorrections, vote } from "./song-learn"
 
 // The live listener: opens the chosen audio input, cuts the sermon into
 // stretches at the preacher's pauses, sends each stretch to speech
@@ -169,6 +170,10 @@ export type ListenState = {
   latency?: number
   /** the last phrase recognised, for diagnostics */
   phrase?: { n: number; sec: number; ms: number; text: string; dropped?: string }
+  /** Auto language: what it settled on ("ru", "es", "both"…); unset while still listening for it */
+  detected?: string
+  /** a song is on screen (Learn during songs) */
+  song?: boolean
 }
 
 export type Transcriber = {
@@ -183,6 +188,8 @@ export type Transcriber = {
   verseCounts?: (translation: string) => Promise<Record<string, number[] | undefined>>
   stop: () => Promise<void>
   transcribe: (pcmBase64: string, opts: { language: string; prompt: string; draft?: boolean }) => Promise<string>
+  /** transcribe and say which language was heard (for Auto language) */
+  transcribeDetect?: (pcmBase64: string, opts: { language: string; prompt: string }) => Promise<{ text: string; language: string; prob: number }>
 }
 
 const RATE = 16000
@@ -226,26 +233,43 @@ const JUNK = [
   // language (Russian and English use neither)
   /[іїєґ]/iu, /[à-öø-ÿāăąćčďđēėęěğīįıłńňōőœřśşšťūůűųźżž]/iu,
 ]
-export const isJunk = (t: string) => JUNK.some((r) => r.test(t.trim()))
+const WRONG_LETTERS = JUNK.slice(-2)
+/** anyLetters: a language other than Russian and English was chosen or detected, so its letters are real */
+export const isJunk = (t: string, anyLetters = false) => JUNK.some((r) => !(anyLetters && WRONG_LETTERS.includes(r)) && r.test(t.trim()))
 
 const LANG_KEY = "neoprojector.verseai.language"
-// "auto" made whisper guess the language of every short stretch (French,
-// Ukrainian, Polish lines in a Russian sermon), so it's no longer offered
 // "both": a sermon with its translation (Russian and English, one after the other)
+// "auto": any language. Whisper guessing every short stretch on its own put French,
+// Ukrainian and Polish lines in a Russian sermon, so Auto listens until it has
+// ~20 s of clear speech (singing counts), then locks that language for the service.
 export const getLanguage = () => {
   const l = localStorage.getItem(LANG_KEY)
-  return l === "en" || l === "both" ? l : "ru"
+  return l === "en" || l === "both" || l === "auto" ? l : "ru"
 }
+/** Auto language: what it locked on; unset while still listening for it */
+let locked: string | undefined
+/** the language in use: the setting, or what Auto locked on ("auto" until then) */
+export const activeLanguage = () => (getLanguage() === "auto" ? locked || "auto" : getLanguage())
 /** what whisper is told: it picks per stretch in a two-language sermon (GigaAM
  *  writes both as they are, whatever it's told) */
-const speechLang = () => (getLanguage() === "both" ? "auto" : getLanguage())
+const speechLang = () => {
+  const l = activeLanguage()
+  return l === "both" ? "auto" : l
+}
+/** a language other than Russian and English: its letters aren't whisper's mistakes */
+const otherLetters = () => !["ru", "en", "both", "auto"].includes(activeLanguage())
 const CYRILLIC = /[а-яё]/i
 /** the Bible translation that matches the words: Synodal for Russian, KJV for English */
 export const translationFor = (text: string) => {
-  const l = getLanguage()
+  const l = activeLanguage()
   return l === "en" ? "KJV" : l === "ru" ? "RST" : CYRILLIC.test(text) ? "RST" : "KJV"
 }
-export const setLanguage = (l: string) => localStorage.setItem(LANG_KEY, l)
+export const setLanguage = (l: string) => {
+  localStorage.setItem(LANG_KEY, l)
+  // picking Auto again listens for the language afresh
+  locked = undefined
+  shared?.languageChanged()
+}
 const AUTO_KEY = "neoprojector.verseai.autoStart"
 /** Start listening when NeoProjector opens (on unless turned off in Settings). */
 export const getAutoStart = () => localStorage.getItem(AUTO_KEY) !== "0"
@@ -261,6 +285,10 @@ const flag = (key: string, def: boolean) => ({
 export const smartLearning = flag("neoprojector.verseai.learn", true)
 /** find verses quoted without a reference */
 export const quoteFinding = flag("neoprojector.verseai.quotes", true)
+/** while a song is on screen: compare what's sung with the lyrics and learn from it */
+export const songLearning = flag("neoprojector.verseai.songLearn", true)
+/** while a song is on screen: no verse pop-ups (lyrics often quote Scripture) */
+export const songPause = flag("neoprojector.verseai.songPause", true)
 
 const WORDS_KEY = "neoprojector.verseai.wordsToKnow"
 /** names and words typed in by the operator (pastor, church, places) */
@@ -303,8 +331,12 @@ export function learnableWords(text: string): string[] {
 }
 function learn(text: string) {
   if (!smartLearning.get()) return
+  learnWords(learnableWords(text))
+}
+function learnWords(ws: string[]) {
+  if (!ws.length) return
   const m = getLearned()
-  for (const w of learnableWords(text)) m[w] = (m[w] || 0) + 1
+  for (const w of ws) m[w] = (m[w] || 0) + 1
   // keep the 400 most heard
   const keep = Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 400)
   localStorage.setItem(LEARNED_KEY, JSON.stringify(Object.fromEntries(keep)))
@@ -398,6 +430,11 @@ export class Listener {
   private hw = { mode: "", gpu: false, model: "" }
   private timing = NORMAL
   private pending?: SpottedRef & { at: number } // "book chapter" said, verse not yet
+  private votes: Votes = {} // Auto language: speech heard per language
+  private gigaam = false // the Russian-only model is running: no language to detect
+  // the song on screen: its slide and the one before (the singing runs behind the slides)
+  private song?: { lyrics: string; prev: string }
+  private roomFloor?: number // the noise floor before the music started
 
   constructor(private engine: Transcriber) {}
 
@@ -438,10 +475,13 @@ export class Listener {
       this.ladder = []
       if (this.auto && this.engine.installed) {
         const have = await this.engine.installed().catch(() => [] as string[])
-        this.ladder = LADDER.filter((id) => have.includes(id))
+        // Auto language needs Whisper: GigaAM knows Russian only and can't say what it heard
+        this.ladder = LADDER.filter((id) => have.includes(id) && !(getLanguage() === "auto" && id.startsWith("gigaam")))
       }
       const r = await this.engine.start(this.auto ? this.ladder[0] || "" : pref)
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || ""))
+      this.gigaam = (r.modelId || "").startsWith("gigaam")
+      this.relisten()
       const { mode, gpu } = r
       this.hw = { mode: mode || "", gpu: !!gpu, model: r.model }
       this.timing = (r.modelId || "").startsWith("gigaam") ? QUICK : NORMAL
@@ -551,6 +591,91 @@ export class Listener {
     this.engine.stop().catch(() => {})
   }
 
+  /** the language setting changed: Auto on the Russian-only model switches to Whisper (Auto speed) */
+  async languageChanged() {
+    if (getLanguage() === "auto" && this.gigaam && this.auto && this.state.status === "listening") {
+      await this.stop()
+      await this.start()
+    } else this.relisten()
+  }
+
+  /** Auto language: forget what was locked and listen for the language again */
+  relisten() {
+    locked = undefined
+    this.votes = {}
+    if (getLanguage() === "auto" && this.gigaam) this.lock("ru", "Max speed model (GigaAM) is Russian only")
+    else this.set({ detected: undefined })
+  }
+
+  private lock(lang: string, why: string) {
+    locked = lang
+    this.set({ detected: lang })
+    this.onDiag?.(`language: locked ${langName(lang)} (${why})${hasBible(lang) ? "" : " · no Bible in this language: transcript only"}`)
+  }
+
+  /** recognise a stretch; in Auto language, count what whisper heard in finished
+   *  phrases (previews re-send the same audio) until there's enough to lock */
+  private hear(audio: Float32Array, kind: "final" | "preview" | "draft" = "final"): Promise<string> {
+    const opts = { language: speechLang(), prompt: this.prompt() }
+    const draft = kind === "draft"
+    if (kind !== "final" || getLanguage() !== "auto" || locked || !this.engine.transcribeDetect)
+      return this.engine.transcribe(toBase64(audio), draft ? { ...opts, draft: true } : opts)
+    return this.hearDetect(audio, opts)
+  }
+
+  private async hearDetect(audio: Float32Array, opts: { language: string; prompt: string }): Promise<string> {
+    const h = await this.engine.transcribeDetect!(toBase64(audio), opts)
+    if (!locked) {
+      this.votes = vote(this.votes, h.language, h.prob, audio.length / RATE)
+      const l = decide(this.votes)
+      if (l) {
+        const share = Object.entries(this.votes).map(([k, v]) => `${k} ${Math.round(v)}`).join(", ")
+        this.lock(l, `${this.song ? "heard in singing" : "heard"}: ${share}`)
+      }
+    }
+    return h.text
+  }
+
+  /**
+   * The song slide on screen (lyrics), or null when no song is live. Told by
+   * the app whenever the live slide changes.
+   */
+  setSong(lyrics: string | null) {
+    const was = this.song
+    if (lyrics) {
+      if (was?.lyrics === lyrics) return
+      if (!was) {
+        // remember the room's quiet before the music, to go back to it after
+        this.roomFloor = this.levels.length ? this.floor : undefined
+        this.onDiag?.(`song on screen${songLearning.get() ? ": learning while it's sung" : ""} · room floor ${this.roomFloor?.toFixed(0) ?? "?"} dB`)
+      }
+      this.song = { lyrics, prev: was?.lyrics || "" }
+      if (songLearning.get() && smartLearning.get()) learnWords(lyricNames(lyrics))
+      this.set({ song: true })
+    } else if (was) {
+      this.song = undefined
+      // the music raised the noise floor: back to the room's quiet, so the preacher's
+      // first words aren't taken for background
+      if (this.roomFloor !== undefined) {
+        const music = this.floor
+        this.levels = []
+        this.floor = this.roomFloor
+        this.onDiag?.(`song over: floor back from ${music.toFixed(0)} dB (music) to ${this.roomFloor.toFixed(0)} dB (room)`)
+      }
+      this.set({ song: false })
+    }
+  }
+
+  /** a song is on screen and verse pop-ups wait for it to end */
+  private paused() {
+    return !!this.song && songPause.get()
+  }
+
+  /** the words the model is known to mishear, fixed (learned during songs) */
+  private fix(text: string) {
+    return songLearning.get() && !this.song ? applyCorrections(text) : text
+  }
+
   clear() {
     this.lastFound = []
     this.chapterCtx = undefined
@@ -611,7 +736,7 @@ export class Listener {
   }
 
   private prompt() {
-    const lang = getLanguage()
+    const lang = activeLanguage()
     // only clean recent lines: a looped or garbled line in the prompt makes whisper repeat it
     const recent = this.state.lines
       .slice(-2)
@@ -625,7 +750,9 @@ export class Listener {
     // smart: the names and words this church uses, so whisper spells them right
     const known = getWordsToKnow().split(/[,\n]/).map((w) => w.trim()).filter(Boolean).slice(0, 20).join(", ")
     const learned = smartLearning.get() ? topLearned(20).join(", ") : ""
-    const hints = [known, learned].filter(Boolean).join(", ").slice(0, 220)
+    // the right spelling of words it's misheard in songs
+    const fixed = songLearning.get() ? [...new Set(sureCorrections().map((c) => c.to))].slice(0, 10).join(", ") : ""
+    const hints = [known, learned, fixed].filter(Boolean).join(", ").slice(0, 220)
     return [SEED[lang] || "", hints ? `${hints}.` : "", recent].filter(Boolean).join(" ")
   }
 
@@ -637,8 +764,8 @@ export class Listener {
     this.partialBusy = true
     const gen = this.gen
     try {
-      const text = await this.engine.transcribe(toBase64(concat(this.seg)), { language: speechLang(), prompt: this.prompt() })
-      if (gen === this.gen && this.seg.length && !isJunk(text)) {
+      const text = this.fix(await this.hear(concat(this.seg), "preview"))
+      if (gen === this.gen && this.seg.length && !isJunk(text, otherLetters())) {
         this.set({ partial: text })
         this.quoteSoon(text)
       }
@@ -662,9 +789,9 @@ export class Listener {
     const gen = this.gen
     const done = this.finalsDone
     try {
-      const text = await this.engine.transcribe(toBase64(audio), { language: speechLang(), prompt: this.prompt(), draft: true })
+      const text = this.fix(await this.hear(audio, "draft"))
       // a line landed meanwhile: this draft repeats it, the next one won't
-      if (gen === this.gen && done === this.finalsDone && !isJunk(text)) {
+      if (gen === this.gen && done === this.finalsDone && !isJunk(text, otherLetters())) {
         this.set({ partial: text })
         this.quoteSoon(text)
       }
@@ -715,6 +842,7 @@ export class Listener {
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || this.ladder[to]))
       this.hw = { mode: r.mode || "", gpu: !!r.gpu, model: r.model }
       this.timing = (r.modelId || "").startsWith("gigaam") ? QUICK : NORMAL
+      this.gigaam = (r.modelId || "").startsWith("gigaam")
       this.draft = !!r.draft
       this.workers = 1
       this.previews = r.mode !== "cli" || this.draft
@@ -750,7 +878,7 @@ export class Listener {
     let ms = 0
     try {
       const t0 = performance.now()
-      text = (await this.engine.transcribe(toBase64(audio), { language: speechLang(), prompt: this.prompt() })).trim()
+      text = (await this.hear(audio)).trim()
       ms = performance.now() - t0
     } catch (e) {
       if (gen !== this.gen) return
@@ -768,9 +896,9 @@ export class Listener {
       this.inflight.delete(k)
       this.finalsDone++
       this.set({ latency: this.state.latency ? this.state.latency * 0.6 + r.ms * 0.4 : r.ms })
-      const dropped = !r.text ? "empty" : isJunk(r.text) ? "junk" : undefined
+      const dropped = !r.text ? "empty" : isJunk(r.text, otherLetters()) ? "junk" : undefined
       this.set({ phrase: { n: this.finalsDone, sec: Math.round(r.sec * 10) / 10, ms: Math.round(r.ms), text: r.text, dropped } })
-      if (!dropped) this.addLine(r.text)
+      if (!dropped) this.addLine(this.fix(r.text))
     }
     this.active--
     if (this.draft && (this.seg.length || this.finals.length || this.inflight.size)) this.partial() // redraft what's still unwritten
@@ -788,6 +916,16 @@ export class Listener {
   private counts: Partial<Record<"RST" | "KJV", Record<string, number[] | undefined>>> = {}
 
   private addLine(text: string) {
+    if (this.song && songLearning.get()) {
+      // sung: learn what it misheard against the lyrics, don't learn the song's words as the preacher's
+      const found = learnFromSong(text, `${this.song.lyrics}\n${this.song.prev}`)
+      if (found.length) this.onDiag?.(`song: misheard ${found.map((f) => `${f.from}→${f.to}`).join(", ")}`)
+    }
+    if (this.paused()) {
+      const lines = [...this.state.lines, { id: ++this.seq, text, at: Date.now(), refs: [] }].slice(-MAX_LINES)
+      this.set({ lines, partial: "" })
+      return
+    }
     // references can span two stretches: look at this one together with the one before
     const prev = this.state.lines[this.state.lines.length - 1]?.text || ""
     const real = (rs: SpottedRef[]) => rs.map((r) => checkRef(r, this.counts[translationFor(r.said)])).filter((r): r is SpottedRef => !!r)
@@ -828,7 +966,7 @@ export class Listener {
     refs.sort((a, b) => b.at - a.at)
     const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found }].slice(-MAX_LINES)
     this.set({ lines, refs: refs.slice(0, 30), partial: "" })
-    learn(text)
+    if (!this.song) learn(text)
     this.findQuotes(this.recentText(text), true, text)
   }
 
@@ -844,6 +982,7 @@ export class Listener {
   private quoteAt = 0
   /** look up the words still being spoken too, so a verse being read shows up before the phrase ends */
   private quoteSoon(partial: string) {
+    if (this.paused()) return
     const inChapter = this.chapterCtx && Date.now() - this.chapterCtx.at < CHAPTER_MS
     if (partial.split(/\s+/).length < (inChapter ? 2 : 5) || Date.now() - this.quoteAt < QUOTE_EVERY_MS) return
     this.quoteAt = Date.now()
@@ -863,7 +1002,8 @@ export class Listener {
    *  Bible text. Russian words are looked up in the Synodal and English words in
    *  the King James at the same time; a verse found in both is near certain. */
   private async findQuotes(text: string, final: boolean, recent = text) {
-    if (!quoteFinding.get() || !this.engine.findQuote) return
+    // no Bible in the language Auto locked on: transcript only
+    if (!quoteFinding.get() || !this.engine.findQuote || this.paused() || (!hasBible(activeLanguage()) && activeLanguage() !== "auto")) return
     const engine = this.engine
     // both Bibles whatever the speech language setting says: the letters tell
     // Russian from English, and a sermon here is often both (the PC was set to

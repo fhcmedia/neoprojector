@@ -9,6 +9,7 @@ export {
 export {
     GPU,
     Hardware,
+    Heard,
     Kind,
     ListenInfo,
     ModelStatus,
