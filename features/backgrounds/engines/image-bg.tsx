@@ -18,6 +18,9 @@ export function ImageBG({ config, onReady }: { config: ImageConfig; onReady?: ()
   }, [config.mediaId])
 
   const blur = config.blur > 0
+  // only a cropped picture is drawn larger under blur: enlarging a whole picture
+  // ("contain" / "fill") cut its edges off
+  const grow = blur && config.fit === "cover"
   return (
     <div style={{ position: "absolute", inset: 0, overflow: "hidden", background: "#000" }}>
       <img
@@ -30,9 +33,9 @@ export function ImageBG({ config, onReady }: { config: ImageConfig; onReady?: ()
         onError={fire}
         style={{
           position: "absolute",
-          inset: blur ? -config.blur * 2 : 0,
-          width: blur ? `calc(100% + ${config.blur * 4}px)` : "100%",
-          height: blur ? `calc(100% + ${config.blur * 4}px)` : "100%",
+          inset: grow ? -config.blur * 2 : 0,
+          width: grow ? `calc(100% + ${config.blur * 4}px)` : "100%",
+          height: grow ? `calc(100% + ${config.blur * 4}px)` : "100%",
           objectFit: config.fit,
           filter: blur ? `blur(${config.blur}px)` : undefined,
           userSelect: "none",
