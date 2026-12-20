@@ -37,6 +37,7 @@ import { FORWARDED_KEYS, OUTPUT_KEY_EVENT } from "@/hooks/use-keybinds"
 import { useMediaItem } from "@/lib/media-item"
 import { useTransitionMs } from "@/lib/transition-speed"
 import { resolveFit, useMediaFit } from "@/lib/media-fit"
+import { shrinkScale, useShrink } from "@/lib/screen-edges"
 import { clockFrom, useSyncedPlayback } from "@/lib/media-sync"
 
 // /output/$displayId is rendered inside each fullscreen secondary
@@ -52,6 +53,7 @@ function OutputWindow() {
   const { displayId } = Route.useParams()
   const id = Number(displayId)
   const qc = useQueryClient()
+  const shrink = useShrink(id)
 
   const { data: display } = useQuery({
     queryKey: ["displays", "by-id", id],
@@ -266,7 +268,13 @@ function OutputWindow() {
   const nextMediaId = presentation?.next_media_id ?? 0
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-black">
+    // Screen edges (Settings → Output): a projector that overscans cuts the
+    // picture's border off; draw it smaller, centred on black, to win it back.
+    <div className="h-screen w-screen overflow-hidden bg-black">
+    <div
+      className="relative h-screen w-screen overflow-hidden bg-black"
+      style={shrink ? { transform: `scale(${shrinkScale(shrink)})`, transformOrigin: "center" } : undefined}
+    >
       {/* z0 — media item, else background, else the black canvas. */}
       {z0MediaRef ? (
         <DualLayerMediaCanvas
@@ -310,6 +318,7 @@ function OutputWindow() {
           every layer, presentations included. */}
       <OverlayLayer displayId={id} overlays={routed.top} />
       {mediaShown && <NextMediaWarmer mediaId={nextMediaId} />}
+    </div>
     </div>
   )
 }

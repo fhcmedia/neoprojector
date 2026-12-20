@@ -1,4 +1,9 @@
-import { useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { Events } from "@wailsio/runtime"
+import { Button } from "@/components/button"
+import { Service as Presentations } from "@/bindings/neoprojector/services/presentations"
+import { errorText } from "@/features/presentations/import-flow"
+import { convertDetail } from "@/features/presentations/deck-import-text"
 import * as AppService from "@/bindings/neoprojector/app"
 import type { AppInfo } from "@/bindings/neoprojector/models"
 import { useStartupNoticeSetting } from "@/features/whats-new/startup-notice"
@@ -11,6 +16,8 @@ import {
   useTransitionMs,
 } from "@/lib/transition-speed"
 import { MEDIA_FIT_OPTIONS, setMediaFit, useMediaFit, type MediaFit } from "@/lib/media-fit"
+import { MAX_SHRINK, setShrink, useShrink } from "@/lib/screen-edges"
+import { useDisplays } from "@/features/displays/api"
 import { MinusIcon, PlusIcon } from "lucide-react"
 import { Switch } from "@/components/switch"
 import { Input } from "@/components/input"
@@ -34,7 +41,7 @@ import {
   useBypassDisplayCheck,
   useSetBypassDisplayCheck,
 } from "@/features/displays/api"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Service as Bible } from "@/bindings/neoprojector/services/bible"
 import type { Bible as BibleTranslation } from "@/bindings/neoprojector/database"
 import { useBibleTranslations } from "@/hooks/use-bible-translations"
@@ -336,6 +343,8 @@ function OutputPanel() {
       >
         <MediaFitSelect />
       </Row>
+      <ScreenEdges />
+      <PowerPointSupport />
       <div className="py-3">
         <StageDisplayCard />
       </div>
@@ -487,6 +496,108 @@ function TransitionSpeedSelect() {
       ariaLabel="Transition speed"
       className="w-56"
     />
+  )
+}
+
+// PowerPoint import on a PC without Microsoft PowerPoint goes through
+// LibreOffice, fetched once (~360 MB) and set up on first use. This does
+// that ahead of time, only when clicked (never during a service).
+function PowerPointSupport() {
+  const qc = useQueryClient()
+  const { data: info } = useQuery({
+    queryKey: ["presentations", "converter"],
+    queryFn: () => Presentations.ConverterStatus() as unknown as Promise<{ windows: boolean; ready: boolean }>,
+  })
+  const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState("")
+  const [error, setError] = useState("")
+  useEffect(() => {
+    const off = Events.On("deck:progress", (e: { data?: { path: string; stage: string; pct: number } }) => {
+      const d = e?.data
+      if (d?.path === "converter") setDetail(convertDetail(d.stage, d.pct))
+    })
+    return () => {
+      off?.()
+    }
+  }, [])
+  async function prepare() {
+    setBusy(true)
+    setError("")
+    setDetail("Starting…")
+    try {
+      await Presentations.PrepareConverter()
+      qc.invalidateQueries({ queryKey: ["presentations", "converter"] })
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+      setDetail("")
+    }
+  }
+  return (
+    <div className="flex items-start justify-between gap-6 py-3">
+      <div className="space-y-0.5">
+        <div className="text-xs font-medium">PowerPoint import</div>
+        <div className="text-[11px] text-muted-foreground">
+          Without Microsoft PowerPoint on this computer, PowerPoint files are converted with LibreOffice. The first
+          time it downloads it (about 360 MB) and sets it up, which takes a few minutes. Do it here ahead of time
+          (not during a service) so imports start right away.
+        </div>
+        {busy && <div className="text-[11px] text-foreground">{detail}</div>}
+        {error && <div className="text-[11px] text-destructive">{error}</div>}
+      </div>
+      <div className="shrink-0">
+        {info?.ready ? (
+          <span className="text-[11px] text-emerald-600 dark:text-emerald-400">Ready</span>
+        ) : (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void prepare()}>
+            {busy ? "Getting ready…" : "Get PowerPoint support"}
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// Screen edges: per screen, shrink the picture when the projector / TV
+// cuts its edges off (overscan). See lib/screen-edges.ts.
+function ScreenEdges() {
+  const { data: displays } = useDisplays()
+  const list = (displays ?? []).filter((d) => d.enabled !== 0)
+  return (
+    <div className="space-y-2 py-3">
+      <div className="space-y-0.5">
+        <div className="text-xs font-medium">Screen edges</div>
+        <div className="text-[11px] text-muted-foreground">
+          If a projector or TV cuts off the edges of everything (text and pictures too), it's zooming the picture in
+          (overscan). Make that screen's picture smaller until all four edges show; it updates live.
+        </div>
+      </div>
+      {list.length === 0 && <div className="text-[11px] text-muted-foreground">No screens set up yet.</div>}
+      {list.map((d) => (
+        <ScreenEdgeRow key={d.id} id={d.id} name={d.name} />
+      ))}
+    </div>
+  )
+}
+
+function ScreenEdgeRow({ id, name }: { id: number; name: string }) {
+  const shrink = useShrink(id)
+  return (
+    <label className="flex items-center gap-3 text-[11px]">
+      <span className="w-32 truncate font-medium">{name}</span>
+      <input
+        type="range"
+        min={0}
+        max={MAX_SHRINK}
+        step={1}
+        value={shrink}
+        onChange={(e) => setShrink(id, Number(e.target.value))}
+        aria-label={`Shrink ${name}`}
+        className="flex-1"
+      />
+      <span className="w-20 text-right text-muted-foreground">{shrink ? `${shrink}% smaller` : "Full size"}</span>
+    </label>
   )
 }
 

@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { Events } from "@wailsio/runtime"
+import { toast } from "sonner"
+import { isDeckPath } from "@/features/presentations/deck-import"
 import { libraryDragProps } from "@/features/schedule/library-drag"
 import { AnimatePresence, motion } from "motion/react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -26,6 +29,8 @@ type Props = {
   onOpen: (p: Presentation) => void
 }
 
+const PRESENTATIONS_DROP_TARGET = "library-presentations"
+
 // PresentationsTab — tile grid mirroring the Templates / Overlays
 // tabs. Each tile previews the first slide (or shows a placeholder
 // when empty), the presentation name, and a slide count. "Import
@@ -36,11 +41,24 @@ export function PresentationsTab({ search, onOpen }: Props) {
   const { data: presentations, isLoading } = usePresentations()
   const deleteMut = useDeletePresentation()
   const qc = useQueryClient()
-  async function importDecks() {
-    for (const path of await pickDeckFiles()) {
-      await createPresentationFromDeck(qc, path)
-    }
+  async function importDecks(paths?: string[]) {
+    const list = paths ?? (await pickDeckFiles())
+    const decks = list.filter(isDeckPath)
+    if (list.length > decks.length) toast.error("Only PowerPoint, Keynote, OpenOffice or PDF files can be imported here")
+    for (const path of decks) await createPresentationFromDeck(qc, path)
   }
+  // PowerPoint / PDF files dropped from Explorer / Finder onto this tab
+  const importRef = useRef(importDecks)
+  importRef.current = importDecks
+  useEffect(() => {
+    const off = Events.On("media:files-dropped", (e: { data?: { target_id?: string; paths?: string[] } }) => {
+      const d = e?.data ?? {}
+      if (d.target_id === PRESENTATIONS_DROP_TARGET && d.paths?.length) void importRef.current(d.paths)
+    })
+    return () => {
+      off?.()
+    }
+  }, [])
   const debounced = useDebounce(search, 200)
 
   const filtered = useMemo(() => {
@@ -53,8 +71,12 @@ export function PresentationsTab({ search, onOpen }: Props) {
   if (isLoading) return <Empty>Loading…</Empty>
 
   return (
-    <div className="h-full w-full overflow-y-auto p-3">
-      <div className="mb-2 flex justify-end gap-1.5">
+    <div
+      data-file-drop-target={PRESENTATIONS_DROP_TARGET}
+      className="h-full w-full overflow-y-auto p-3 [&.file-drop-target-active]:bg-foreground/5 [&.file-drop-target-active]:outline [&.file-drop-target-active]:outline-1 [&.file-drop-target-active]:-outline-offset-1 [&.file-drop-target-active]:outline-foreground/40"
+    >
+      <div className="mb-2 flex items-center justify-end gap-1.5">
+        <span className="mr-auto text-[11px] text-muted-foreground">Drop PowerPoint or PDF files here to import them</span>
         <Button
           size="sm"
           onClick={() =>

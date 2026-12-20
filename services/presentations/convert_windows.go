@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"neoprojector/services/transcode"
@@ -89,4 +90,19 @@ func powerPointPIDs() map[int]bool {
 		}
 	}
 	return pids
+}
+
+// msiAdminInstall unpacks an MSI into target with an administrative
+// install (no admin rights needed). The command line is written out by
+// hand: msiexec parses its own, wanting TARGETDIR="C:\a b" with the quotes
+// around the value only, which Go's argument quoting ("TARGETDIR=C:\a b")
+// doesn't produce for a path with a space in it.
+func msiAdminInstall(ctx context.Context, msi, target string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "msiexec.exe")
+	transcode.HideWindow(cmd)
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CmdLine = fmt.Sprintf(`msiexec.exe /a "%s" /qn TARGETDIR="%s"`, msi, target)
+	return cmd
 }

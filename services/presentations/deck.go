@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"neoprojector/database"
@@ -223,4 +224,67 @@ func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptio
 		}
 	}
 	return nil
+}
+
+// ConverterInfo says whether PowerPoint files can be imported right away.
+type ConverterInfo struct {
+	// Needed: this PC converts PowerPoint files with LibreOffice (Windows
+	// without PowerPoint is the case that matters; elsewhere it's informative).
+	Windows bool `json:"windows"`
+	// Ready: LibreOffice is installed or already fetched, and its first-run
+	// setup is done, so an import starts converting at once.
+	Ready bool `json:"ready"`
+}
+
+// ConverterStatus reports whether the PowerPoint converter is ready.
+func (s *Service) ConverterStatus(ctx context.Context) (ConverterInfo, error) {
+	toolsDir, err := dataSubdir("tools")
+	if err != nil {
+		return ConverterInfo{}, err
+	}
+	soffice := findLibreOffice(toolsDir)
+	_, profErr := os.Stat(filepath.Join(toolsDir, "libreoffice-profile"))
+	return ConverterInfo{Windows: runtime.GOOS == "windows", Ready: soffice != "" && profErr == nil}, nil
+}
+
+// PrepareConverter does the one-time setup a PowerPoint import on a PC
+// without PowerPoint otherwise does on the spot (minutes): fetches and
+// unpacks LibreOffice, then runs one tiny conversion so its first-run
+// profile is built. Only when the operator asks (Settings): it downloads
+// ~360 MB and keeps the processor busy, so never during a service.
+// Progress arrives as "deck:progress" events with path "converter".
+func (s *Service) PrepareConverter(ctx context.Context) error {
+	toolsDir, err := dataSubdir("tools")
+	if err != nil {
+		return err
+	}
+	progress := func(stage string, pct int) {
+		emit("deck:progress", DeckProgress{Path: "converter", Stage: stage, Pct: pct})
+	}
+	if !convertMu.TryLock() {
+		return errors.New("a PowerPoint import is converting right now: try again when it's done")
+	}
+	defer convertMu.Unlock()
+	soffice := findLibreOffice(toolsDir)
+	if soffice == "" {
+		if runtime.GOOS != "windows" {
+			return errors.New("install LibreOffice (libreoffice.org) to import PowerPoint files on this computer")
+		}
+		if soffice, err = ensureLibreOffice(ctx, toolsDir, progress); err != nil {
+			return err
+		}
+	}
+	// warm up: the first conversion builds LibreOffice's profile
+	progress("converting", -1)
+	work, err := os.MkdirTemp(toolsDir, "deck-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	src := filepath.Join(work, "warmup.txt")
+	if err := os.WriteFile(src, []byte("NeoProjector"), 0o644); err != nil {
+		return err
+	}
+	_, err = libreOfficeToPDF(ctx, soffice, src, work, toolsDir)
+	return err
 }

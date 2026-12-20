@@ -36,13 +36,22 @@ export function AddSlide(presentationID: number, mediaID: number): $CancellableP
 }
 
 /**
+ * ConverterStatus reports whether the PowerPoint converter is ready.
+ */
+export function ConverterStatus(): $CancellablePromise<$models.ConverterInfo> {
+    return $Call.ByID(613847463).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
  * CreatePresentation makes an empty presentation. Empty names fall
  * back to "Untitled presentation"; the frontend can rename in-place
  * once the editor opens.
  */
 export function CreatePresentation(name: string): $CancellablePromise<database$0.Presentation> {
     return $Call.ByID(2940187615, name).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
@@ -64,14 +73,26 @@ export function FinishDeck(pdfMediaID: number): $CancellablePromise<void> {
 
 export function ListPresentations(): $CancellablePromise<database$0.Presentation[]> {
     return $Call.ByID(151582756).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
 export function ListSlides(presentationID: number): $CancellablePromise<$models.SlideRow[]> {
     return $Call.ByID(794335169, presentationID).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
+}
+
+/**
+ * PrepareConverter does the one-time setup a PowerPoint import on a PC
+ * without PowerPoint otherwise does on the spot (minutes): fetches and
+ * unpacks LibreOffice, then runs one tiny conversion so its first-run
+ * profile is built. Only when the operator asks (Settings): it downloads
+ * ~360 MB and keeps the processor busy, so never during a service.
+ * Progress arrives as "deck:progress" events with path "converter".
+ */
+export function PrepareConverter(): $CancellablePromise<void> {
+    return $Call.ByID(3673829154);
 }
 
 /**
@@ -82,19 +103,19 @@ export function ListSlides(presentationID: number): $CancellablePromise<$models.
  */
 export function PrepareDeck(path: string): $CancellablePromise<$models.DeckFile> {
     return $Call.ByID(2349766595, path).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
 export function PresentationByID(id: number): $CancellablePromise<database$0.Presentation> {
     return $Call.ByID(1827666639, id).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
 export function RenamePresentation(id: number, name: string): $CancellablePromise<database$0.Presentation> {
     return $Call.ByID(2450003481, id, name).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
@@ -144,14 +165,15 @@ export function SetSourceEnabled(presentationID: number, source: string, enabled
 
 export function UpdatePlayback(id: number, settings: $models.PlaybackSettings): $CancellablePromise<database$0.Presentation> {
     return $Call.ByID(9405611, id, settings).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = database$0.PresentationSlide.createFrom;
-const $$createType1 = database$0.Presentation.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = database$0.ListPresentationSlidesRow.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = $models.DeckFile.createFrom;
+const $$createType1 = $models.ConverterInfo.createFrom;
+const $$createType2 = database$0.Presentation.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = database$0.ListPresentationSlidesRow.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = $models.DeckFile.createFrom;

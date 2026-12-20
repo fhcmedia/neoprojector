@@ -52,3 +52,27 @@ func TestImageExt(t *testing.T) {
 		t.Error("non-image bytes must be refused")
 	}
 }
+
+func TestLibreOfficeProfileURL(t *testing.T) {
+	got := loProfileURL("/Users/John Smith/tools")
+	if got != "file:///Users/John%20Smith/tools/libreoffice-profile" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// Every pinned download names the same version in its folder and file,
+// in the form that folder uses (the archive's four-part versions).
+func TestLibreOfficeDownloadsWellFormed(t *testing.T) {
+	if len(loDownloads) < 2 {
+		t.Fatal("want a stable and an archive download")
+	}
+	for _, d := range loDownloads {
+		if len(d.sha256) != 64 {
+			t.Errorf("%s: sha256 %q", d.url, d.sha256)
+		}
+		dir := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(d.url))))
+		if want := "LibreOffice_" + dir + "_Win_x86-64.msi"; filepath.Base(d.url) != want {
+			t.Errorf("%s: file %s, folder %s", d.url, filepath.Base(d.url), dir)
+		}
+	}
+}

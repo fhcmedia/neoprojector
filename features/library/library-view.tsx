@@ -36,6 +36,9 @@ import { TemplatesTab } from "@/features/library/templates-tab"
 import { OverlaysTab } from "@/features/library/overlays-tab"
 import { PresentationsTab } from "@/features/library/presentations-tab"
 import { BackgroundsTab } from "@/features/library/backgrounds-tab"
+import { createPresentationFromDeck } from "@/features/presentations/import-flow"
+import { deckName, isDeckPath } from "@/features/presentations/deck-import-text"
+import { toast } from "sonner"
 import { parseBibleRef } from "@/features/schedule/bible-ref"
 import { formatBibleRef } from "@/features/bible/categories"
 
@@ -190,7 +193,17 @@ export function LibraryView({
   const qc = useQueryClient()
   const [importing, setImporting] = useState(false)
 
-  async function importPaths(paths: string[]) {
+  async function importPaths(all: string[]) {
+    if (all.length === 0) return
+    // PowerPoint files aren't media: each becomes a presentation (a
+    // dropped .pptx used to be skipped here without a word). PDFs stay
+    // media, as before.
+    const decks = all.filter((p) => isDeckPath(p) && !/\.pdf$/i.test(p))
+    const paths = all.filter((p) => !decks.includes(p))
+    for (const d of decks) {
+      void createPresentationFromDeck(qc, d)
+      toast.info(`${deckName(d)}: importing as a presentation`, { description: "It'll be in the Presentations tab." })
+    }
     if (paths.length === 0) return
     setImporting(true)
     try {
@@ -209,9 +222,9 @@ export function LibraryView({
       CanChooseDirectories: false,
       Filters: [
         {
-          DisplayName: "Media (images, videos, audio, PDF)",
+          DisplayName: "Media (images, videos, audio, PDF, PowerPoint)",
           Pattern:
-            "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov;*.mp3;*.wav;*.ogg;*.pdf",
+            "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov;*.mp3;*.wav;*.ogg;*.pdf;*.pptx;*.ppt;*.pps;*.ppsx;*.key;*.odp",
         },
         { DisplayName: "All files", Pattern: "*.*" },
       ],

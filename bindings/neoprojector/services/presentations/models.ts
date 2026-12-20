@@ -10,6 +10,43 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as database$0 from "../../database/models.js";
 
 /**
+ * ConverterInfo says whether PowerPoint files can be imported right away.
+ */
+export class ConverterInfo {
+    /**
+     * Needed: this PC converts PowerPoint files with LibreOffice (Windows
+     * without PowerPoint is the case that matters; elsewhere it's informative).
+     */
+    "windows": boolean;
+
+    /**
+     * Ready: LibreOffice is installed or already fetched, and its first-run
+     * setup is done, so an import starts converting at once.
+     */
+    "ready": boolean;
+
+    /** Creates a new ConverterInfo instance. */
+    constructor($$source: Partial<ConverterInfo> = {}) {
+        if (!("windows" in $$source)) {
+            this["windows"] = false;
+        }
+        if (!("ready" in $$source)) {
+            this["ready"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ConverterInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ConverterInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ConverterInfo($$parsedSource as Partial<ConverterInfo>);
+    }
+}
+
+/**
  * DeckFile is a deck ready for page rendering.
  */
 export class DeckFile {

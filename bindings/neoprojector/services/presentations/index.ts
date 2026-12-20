@@ -7,6 +7,7 @@ export {
 };
 
 export {
+    ConverterInfo,
     DeckFile,
     PlaybackSettings,
     SlideRow

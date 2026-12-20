@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,18 +41,24 @@ func IsDeckFile(path string) bool {
 	return ext == ".pdf" || deckExts[ext]
 }
 
-// Pinned LibreOffice (bump all together; sha256 is TDF's published hash).
-// The stable URL disappears once a newer release ships; the archive URL
-// serves the same file from then on.
-const (
-	loVersion = "26.8.2"
-	loSHA256  = "ff4b911403b67ee9e6249f820f9782c44bb32c94fdaa45b0da53a8e419e5307a"
-)
+// Pinned LibreOffice downloads, tried in order, each with TDF's published
+// SHA-256 (from the file's .mirrorlist page). The stable folder (fast
+// mirrors) drops a release as soon as the next one ships; the archive
+// keeps every release for good, but under the four-part version
+// (26.8.3.1, not 26.8.3). The old pin listed the archive under the short
+// version, so once 26.8.2 left the stable folder both links were 404 and
+// a PC without PowerPoint could never import a PowerPoint file.
+type loDownload struct{ url, sha256 string }
 
-var loURLs = []string{
-	"https://download.documentfoundation.org/libreoffice/stable/" + loVersion + "/win/x86_64/LibreOffice_" + loVersion + "_Win_x86-64.msi",
-	"https://downloadarchive.documentfoundation.org/libreoffice/old/" + loVersion + "/win/x86_64/LibreOffice_" + loVersion + "_Win_x86-64.msi",
+var loDownloads = []loDownload{
+	{"https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi", "0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94"},
+	{"https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/win/x86_64/LibreOffice_26.8.3.1_Win_x86-64.msi", "0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94"},
+	{"https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.2.2/win/x86_64/LibreOffice_26.8.2.2_Win_x86-64.msi", "ff4b911403b67ee9e6249f820f9782c44bb32c94fdaa45b0da53a8e419e5307a"},
 }
+
+// loDir is the folder the fetched LibreOffice is unpacked into (any of
+// the versions above: they all convert the same).
+const loDir = "libreoffice-26.8"
 
 // One conversion at a time: LibreOffice refuses a second instance on the
 // same profile, and PowerPoint automation is single-document anyway.
@@ -125,7 +132,7 @@ func findLibreOffice(toolsDir string) string {
 	switch runtime.GOOS {
 	case "windows":
 		candidates = append(candidates,
-			filepath.Join(toolsDir, "libreoffice-"+loVersion, "program", "soffice.exe"),
+			filepath.Join(toolsDir, loDir, "program", "soffice.exe"),
 			filepath.Join(os.Getenv("ProgramFiles"), "LibreOffice", "program", "soffice.exe"),
 			filepath.Join(os.Getenv("ProgramFiles(x86)"), "LibreOffice", "program", "soffice.exe"),
 		)
@@ -148,7 +155,7 @@ func findLibreOffice(toolsDir string) string {
 // ensureLibreOffice fetches and unpacks the pinned LibreOffice into
 // toolsDir (≈360 MB download, ≈1.5 GB unpacked, once).
 func ensureLibreOffice(ctx context.Context, toolsDir string, progress progressFn) (string, error) {
-	final := filepath.Join(toolsDir, "libreoffice-"+loVersion)
+	final := filepath.Join(toolsDir, loDir)
 	soffice := filepath.Join(final, "program", "soffice.exe")
 	if fileOK(soffice) {
 		return soffice, nil
@@ -158,9 +165,9 @@ func ensureLibreOffice(ctx context.Context, toolsDir string, progress progressFn
 	}
 	var msi string
 	var lastErr error
-	for _, u := range loURLs {
+	for _, d := range loDownloads {
 		progress("downloading", 0)
-		p, err := transcode.DownloadVerified(ctx, u, loSHA256, toolsDir, func(pct int) { progress("downloading", pct) })
+		p, err := transcode.DownloadVerified(ctx, d.url, d.sha256, toolsDir, func(pct int) { progress("downloading", pct) })
 		if err == nil {
 			msi = p
 			break
@@ -169,6 +176,7 @@ func ensureLibreOffice(ctx context.Context, toolsDir string, progress progressFn
 			os.Remove(p)
 		}
 		lastErr = err
+		log.Warn("presentations: LibreOffice download failed", "url", d.url, "err", err)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -189,8 +197,7 @@ func ensureLibreOffice(ctx context.Context, toolsDir string, progress progressFn
 	os.RemoveAll(tmp)
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "msiexec.exe", "/a", named, "/qn", "TARGETDIR="+tmp)
-	transcode.HideWindow(cmd)
+	cmd := msiAdminInstall(cctx, named, tmp)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		os.RemoveAll(tmp)
 		return "", fmt.Errorf("unpack: %w %s", err, strings.TrimSpace(string(out)))
@@ -218,16 +225,13 @@ func ensureLibreOffice(ctx context.Context, toolsDir string, progress progressFn
 // libreOfficeToPDF runs a headless conversion with a private profile
 // (so it never collides with a LibreOffice the user has open).
 func libreOfficeToPDF(ctx context.Context, soffice, src, outDir, toolsDir string) (string, error) {
-	profile := filepath.ToSlash(filepath.Join(toolsDir, "libreoffice-profile"))
-	if !strings.HasPrefix(profile, "/") {
-		profile = "/" + profile
-	}
+	profileURL := loProfileURL(toolsDir)
 	// The first conversion also builds LibreOffice's profile: ~1.5 min on
 	// a fast PC, several on an old one.
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, soffice,
-		"-env:UserInstallation=file://"+profile,
+		"-env:UserInstallation="+profileURL,
 		"--headless", "--norestore", "--nologo", "--nolockcheck",
 		"--convert-to", "pdf", "--outdir", outDir, src)
 	transcode.HideWindow(cmd)
@@ -243,6 +247,17 @@ func libreOfficeToPDF(ctx context.Context, soffice, src, outDir, toolsDir string
 		return "", fmt.Errorf("no PDF produced %s", strings.TrimSpace(string(out)))
 	}
 	return pdf, nil
+}
+
+// loProfileURL is LibreOffice's private profile folder as a file URL,
+// spaces and other characters escaped (a Windows user name with a space,
+// "C:/Users/John Smith/…", broke the unescaped one).
+func loProfileURL(toolsDir string) string {
+	profile := filepath.ToSlash(filepath.Join(toolsDir, "libreoffice-profile"))
+	if !strings.HasPrefix(profile, "/") {
+		profile = "/" + profile
+	}
+	return (&url.URL{Scheme: "file", Path: profile}).String()
 }
 
 func fileOK(p string) bool {
