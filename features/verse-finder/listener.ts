@@ -483,21 +483,18 @@ export class Listener {
       const dev = saved && (devs.find((d) => d.deviceId === saved.deviceId) || devs.find((d) => d.label === saved.label))
       // open the microphone first: it fails fast, the model takes seconds
       const stream = await openInput(dev ? dev.deviceId : undefined)
-      let pref = getSpeechModel()
-      // Fast (GigaAM) with English possible: Whisper instead (see the ladder below)
-      if (pref.startsWith("gigaam") && getLanguage() !== "ru") {
-        this.onDiag?.("speech: Max speed model (GigaAM) is Russian only: using Whisper so English stays English")
-        pref = ""
-      }
+      const pref = getSpeechModel()
       this.auto = !pref || pref === "auto"
       this.lags = this.fasts = this.climbAfter = 0
       this.ladder = []
       if (this.auto && this.engine.installed) {
         const have = await this.engine.installed().catch(() => [] as string[])
-        // GigaAM knows Russian only: it wrote an interpreter's English as Russian-sounding
-        // words. Only when the service is set to Russian alone; Auto and RU + EN need Whisper,
-        // which says what language it heard
-        this.ladder = LADDER.filter((id) => have.includes(id) && !(getLanguage() !== "ru" && id.startsWith("gigaam")))
+        // Auto language needs Whisper to say what it heard. GigaAM v4 (the ru-en model)
+        // writes Russian and English each as spoken, ~0.1 s a phrase: keep it for RU, EN
+        // and RU + EN. (Forcing Whisper there in v0.1.87 ran Whisper small on the church
+        // processor, which returned "?" for ~70% of phrases: references never reached
+        // the verse search.)
+        this.ladder = LADDER.filter((id) => have.includes(id) && !(getLanguage() === "auto" && id.startsWith("gigaam")))
       }
       const r = await this.engine.start(this.auto ? this.ladder[0] || "" : pref)
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || ""))

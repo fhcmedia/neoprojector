@@ -36,3 +36,14 @@ describe("spotRefs", () => {
     expect(one("Mark my words, 3 people came")).toEqual([])
   })
 })
+
+describe("heard at church", () => {
+  it("takes a book said with an s", () => {
+    expect(spotRefs("It's coming in Matthews chapter 7, verse 12.").map(refText)).toEqual(["Matthew 7:12"])
+    expect(spotRefs("Matthew's 7 verse 12").map(refText)).toEqual(["Matthew 7:12"])
+  })
+  it("reads two verses joined by and / и as a range", () => {
+    expect(spotRefs("Psalm 111, 1 and 2.").map(refText)).toEqual(["Psalms 111:1-2"])
+    expect(spotRefs("Псалом 111 стих 1 и 2").map(refText)).toEqual(["Psalms 111:1-2"])
+  })
+})

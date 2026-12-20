@@ -159,14 +159,16 @@ const FILLER = `(?:(?:книг${W}|послани${W}|евангели${W}|the b
 const CH = `(?:глав${W}|chapter)`
 const VS = `(?:стих${W}|verses?)`
 const SEP = `[\\s,.:]*`
-const RANGE = `(?:\\s*(?:-|–|—|по|до|through|to)\\s*(\\d{1,3}))?`
+// "1 and 2" / "1 и 2": two verses read together, taken as a range
+const RANGE = `(?:\\s*(?:-|–|—|по|до|through|to|and|и)\\s*(\\d{1,3}))?`
 
 const romanOrDigit = (s?: string) => (!s ? 0 : /^\d$/.test(s) ? Number(s) : { i: 1, ii: 2, iii: 3, iv: 4 }[s] ?? 0)
 
 const PATTERNS = BOOKS.map((b) => ({
   b,
   re: new RegExp(
-    `(?<![а-яёa-z])${ORD}${FILLER}(?:${b.re})(?![а-яёa-z])${SEP}(?:${CH}\\s*)?(\\d{1,3})(?!\\d)(?:\\s*${CH})?(?:${SEP}(?:${VS}\\s*)?(\\d{1,3})${RANGE}(?:\\s*${VS})?)?`,
+    // ['’]?s: "Matthews chapter 7", "John's gospel 3" (said that way, or heard that way)
+    `(?<![а-яёa-z])${ORD}${FILLER}(?:${b.re})(?:['’]?s)?(?![а-яёa-z])${SEP}(?:${CH}\\s*)?(\\d{1,3})(?!\\d)(?:\\s*${CH})?(?:${SEP}(?:${VS}\\s*)?(\\d{1,3})${RANGE}(?:\\s*${VS})?)?`,
     "gi"
   ),
 }))
