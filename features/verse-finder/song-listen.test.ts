@@ -51,3 +51,55 @@ describe("songs", () => {
     expect(l.state.song).toBe(false)
   })
 })
+
+describe("Russian / English service", () => {
+  type Opts = { language: string; prompt: string; draft?: boolean }
+  const hears = (said: { text: string; language: string; prob: number }[]) => {
+    let i = 0
+    const transcribeDetect = vi.fn(async (_pcm: string, _o: Opts) => said[i++])
+    const transcribe = vi.fn(async (_pcm: string, o: Opts) => (o.language === "en" ? "Turn to John chapter three" : "Откройте Иоанна"))
+    return { transcribe, transcribeDetect, l: new Listener({ start: async () => ({ model: "x" }), stop: async () => {}, transcribe, transcribeDetect }) }
+  }
+
+  it("keeps the interpreter's English in English, even set to Russian", async () => {
+    store.clear()
+    setLanguage("ru")
+    const { l, transcribeDetect } = hears([
+      { text: "Откройте Евангелие от Иоанна", language: "ru", prob: 0.98 },
+      { text: "Open the Gospel of John", language: "en", prob: 0.97 },
+    ])
+    await phrase(l, 4)
+    await phrase(l, 4)
+    expect(transcribeDetect.mock.calls.every((c) => c[1].language === "auto")).toBe(true)
+    expect(l.state.lines.map((x) => [x.lang, x.text])).toEqual([
+      ["ru", "Откройте Евангелие от Иоанна"],
+      ["en", "Open the Gospel of John"],
+    ])
+  })
+
+  it("says a close-language guess again in the nearer of the two", async () => {
+    store.clear()
+    setLanguage("both")
+    const { l, transcribe } = hears([
+      { text: "Відкрийте Івана", language: "uk", prob: 0.6 },
+      { text: "Draai naar Johannes", language: "nl", prob: 0.5 },
+    ])
+    await phrase(l, 4)
+    await phrase(l, 4)
+    expect(transcribe.mock.calls.map((c) => c[1].language)).toEqual(["ru", "en"])
+    expect(l.state.lines.map((x) => x.lang)).toEqual(["ru", "en"])
+  })
+
+  it("Auto locked on Russian turns to RU + EN when English keeps coming", async () => {
+    store.clear()
+    setLanguage("auto")
+    const ru = { text: "Слава Богу братья и сестры", language: "ru", prob: 0.99 }
+    const en = { text: "Praise God brothers and sisters", language: "en", prob: 0.95 }
+    const { l } = hears([ru, ru, ru, ru, en, en, en])
+    for (let i = 0; i < 4; i++) await phrase(l, 6)
+    expect(activeLanguage()).toBe("ru")
+    for (let i = 0; i < 3; i++) await phrase(l, 4)
+    expect(activeLanguage()).toBe("both")
+    expect(l.state.lines.at(-1)?.text).toBe("Praise God brothers and sisters")
+  })
+})

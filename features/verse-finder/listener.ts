@@ -13,7 +13,9 @@ import { type Votes, applyCorrections, decide, hasBible, langName, learnFromSong
 // listening when the panel is closed.
 
 /** voice: low (male) or high (female) by pitch, when Voices is on */
-export type Line = { id: number; text: string; at: number; refs: SpottedRef[]; voice?: Voice }
+/** lang: the language the line was spoken (and written) in, in a Russian / English
+ *  service; each stretch is written in its own language, never translated */
+export type Line = { id: number; text: string; at: number; refs: SpottedRef[]; voice?: Voice; lang?: "ru" | "en" }
 /** confidence: 0-100, how sure it is the preacher meant this verse */
 export type HeardRef = SpottedRef & { key: string; text: string; at: number; count: number; quoted?: boolean; spoken?: boolean; confidence: number }
 
@@ -262,10 +264,14 @@ const speechLang = () => {
 const otherLetters = () => !["ru", "en", "both", "auto"].includes(activeLanguage())
 const CYRILLIC = /[а-яё]/i
 /** the Bible translation that matches the words: Synodal for Russian, KJV for English */
-export const translationFor = (text: string) => {
-  const l = activeLanguage()
-  return l === "en" ? "KJV" : l === "ru" ? "RST" : CYRILLIC.test(text) ? "RST" : "KJV"
-}
+export const translationFor = (text: string) => (CYRILLIC.test(text) ? "RST" : "KJV")
+/** languages whisper mistakes Russian for (Cyrillic ones); any other wrong guess
+ *  in a Russian / English service was English */
+const NEAR_RU = new Set(["uk", "be", "bg", "sr", "mk", "kk", "ky", "tg", "mn", "tt", "ba"])
+/** a line's language in a Russian / English service, by its letters */
+const lineLang = (text: string): Line["lang"] => (ruEn() ? (CYRILLIC.test(text) ? "ru" : "en") : undefined)
+/** a sermon in Russian and / or English (a fixed setting, or what Auto locked on) */
+const ruEn = () => ["ru", "en", "both"].includes(activeLanguage())
 export const setLanguage = (l: string) => {
   localStorage.setItem(LANG_KEY, l)
   // picking Auto again listens for the language afresh
@@ -435,6 +441,10 @@ export class Listener {
   private timing = NORMAL
   private pending?: SpottedRef & { at: number } // "book chapter" said, verse not yet
   private votes: Votes = {} // Auto language: speech heard per language
+  // Russian / English service: the language the last stretch was in (previews of the
+  // next one start in it), and how many stretches came in the other language since Auto locked one
+  private lastLang: "ru" | "en" = "ru"
+  private others = 0
   private gigaam = false // the Russian-only model is running: no language to detect
   // the song on screen: its slide and the one before (the singing runs behind the slides)
   private song?: { lyrics: string; prev: string }
@@ -473,14 +483,21 @@ export class Listener {
       const dev = saved && (devs.find((d) => d.deviceId === saved.deviceId) || devs.find((d) => d.label === saved.label))
       // open the microphone first: it fails fast, the model takes seconds
       const stream = await openInput(dev ? dev.deviceId : undefined)
-      const pref = getSpeechModel()
+      let pref = getSpeechModel()
+      // Fast (GigaAM) with English possible: Whisper instead (see the ladder below)
+      if (pref.startsWith("gigaam") && getLanguage() !== "ru") {
+        this.onDiag?.("speech: Max speed model (GigaAM) is Russian only: using Whisper so English stays English")
+        pref = ""
+      }
       this.auto = !pref || pref === "auto"
       this.lags = this.fasts = this.climbAfter = 0
       this.ladder = []
       if (this.auto && this.engine.installed) {
         const have = await this.engine.installed().catch(() => [] as string[])
-        // Auto language needs Whisper: GigaAM knows Russian only and can't say what it heard
-        this.ladder = LADDER.filter((id) => have.includes(id) && !(getLanguage() === "auto" && id.startsWith("gigaam")))
+        // GigaAM knows Russian only: it wrote an interpreter's English as Russian-sounding
+        // words. Only when the service is set to Russian alone; Auto and RU + EN need Whisper,
+        // which says what language it heard
+        this.ladder = LADDER.filter((id) => have.includes(id) && !(getLanguage() !== "ru" && id.startsWith("gigaam")))
       }
       const r = await this.engine.start(this.auto ? this.ladder[0] || "" : pref)
       this.rung = Math.max(0, this.ladder.indexOf(r.modelId || ""))
@@ -607,6 +624,8 @@ export class Listener {
   relisten() {
     locked = undefined
     this.votes = {}
+    this.others = 0
+    this.lastLang = getLanguage() === "en" ? "en" : "ru"
     if (getLanguage() === "auto" && this.gigaam) this.lock("ru", "Max speed model (GigaAM) is Russian only")
     else this.set({ detected: undefined })
   }
@@ -620,15 +639,21 @@ export class Listener {
   /** recognise a stretch; in Auto language, count what whisper heard in finished
    *  phrases (previews re-send the same audio) until there's enough to lock */
   private hear(audio: Float32Array, kind: "final" | "preview" | "draft" = "final"): Promise<string> {
-    const opts = { language: speechLang(), prompt: this.prompt() }
+    // Russian / English: every finished stretch is written in the language it was
+    // spoken in. Told one language, whisper translated the other into it (the
+    // interpreter's English came out in Russian). Previews start in the last
+    // stretch's language; the finished line settles it.
+    const twoWay = ruEn() && !this.gigaam && !!this.engine.transcribeDetect
+    const opts = { language: twoWay ? this.lastLang : speechLang(), prompt: this.prompt() }
     const draft = kind === "draft"
-    if (kind !== "final" || getLanguage() !== "auto" || locked || !this.engine.transcribeDetect)
-      return this.engine.transcribe(toBase64(audio), draft ? { ...opts, draft: true } : opts)
-    return this.hearDetect(audio, opts)
+    if (kind === "final" && this.engine.transcribeDetect && (twoWay || (getLanguage() === "auto" && !locked)))
+      return this.hearDetect(audio, { ...opts, language: "auto" })
+    return this.engine.transcribe(toBase64(audio), draft ? { ...opts, draft: true } : opts)
   }
 
   private async hearDetect(audio: Float32Array, opts: { language: string; prompt: string }): Promise<string> {
     const h = await this.engine.transcribeDetect!(toBase64(audio), opts)
+    const wasLocked = locked
     if (!locked) {
       this.votes = vote(this.votes, h.language, h.prob, audio.length / RATE)
       const l = decide(this.votes)
@@ -637,7 +662,20 @@ export class Listener {
         this.lock(l, `${this.song ? "heard in singing" : "heard"}: ${share}`)
       }
     }
-    return h.text
+    if (!ruEn()) return h.text
+    if (h.language === "ru" || h.language === "en") {
+      // Auto locked one of the two, and the other keeps coming (an interpreter): both
+      if (getLanguage() === "auto" && wasLocked && wasLocked !== "both" && h.language !== wasLocked && h.prob >= 0.7) {
+        if (++this.others >= 3) this.lock("both", `${langName(h.language)} heard too`)
+      }
+      this.lastLang = h.language
+      return h.text
+    }
+    // a close language (Ukrainian for Russian, Dutch for English…): say it again in
+    // the nearer of the two
+    const lang = NEAR_RU.has(h.language) ? "ru" : "en"
+    this.lastLang = lang
+    return this.engine.transcribe(toBase64(audio), { ...opts, language: lang })
   }
 
   /**
@@ -929,7 +967,7 @@ export class Listener {
       if (found.length) this.onDiag?.(`song: misheard ${found.map((f) => `${f.from}→${f.to}`).join(", ")}`)
     }
     if (this.paused()) {
-      const lines = [...this.state.lines, { id: ++this.seq, text, at: Date.now(), refs: [] }].slice(-MAX_LINES)
+      const lines = [...this.state.lines, { id: ++this.seq, text, at: Date.now(), refs: [], lang: lineLang(text) }].slice(-MAX_LINES)
       this.set({ lines, partial: "" })
       return
     }
@@ -971,7 +1009,7 @@ export class Listener {
       else refs.push({ ...r, key, text: key, at: now, count: 1, spoken: true, confidence: c })
     }
     refs.sort((a, b) => b.at - a.at)
-    const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found, voice }].slice(-MAX_LINES)
+    const lines = [...this.state.lines, { id: ++this.seq, text, at: now, refs: found, voice, lang: lineLang(text) }].slice(-MAX_LINES)
     this.set({ lines, refs: refs.slice(0, 30), partial: "" })
     if (!this.song) learn(text)
     this.findQuotes(this.recentText(text), true, text)

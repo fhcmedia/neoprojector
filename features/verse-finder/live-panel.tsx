@@ -576,6 +576,17 @@ function LivePanel({ l, onClose }: { l: Listener; onClose: () => void }) {
               voices && line.voice === "female" && "border-pink-500 bg-pink-500/15"
             )}
           >
+            {line.lang && (
+              <span
+                className={cn(
+                  "mr-1.5 inline-block rounded px-1 align-[1px] font-mono text-[9px] font-semibold",
+                  line.lang === "ru" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                )}
+                title={line.lang === "ru" ? "Heard in Russian" : "Heard in English"}
+              >
+                {line.lang.toUpperCase()}
+              </span>
+            )}
             <Marked text={line.text} />
             {!hide.tags && line.refs.map((r) => (
               <button
