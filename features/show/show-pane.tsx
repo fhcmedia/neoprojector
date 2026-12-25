@@ -41,7 +41,7 @@ import { songSectionType } from "@/features/songs/section-types"
 import { cn } from "@/lib/utils"
 import { useVideoAssetUrl } from "@/lib/media-url"
 import { clockFrom, useSyncedPlayback } from "@/lib/media-sync"
-import { resolveFit, useMediaFit } from "@/lib/media-fit"
+import { resolveFit, useMediaFit, videoFit } from "@/lib/media-fit"
 import {
   useVideoInfo,
   useVideoPlayback,
@@ -1379,7 +1379,9 @@ function SlideTile({
 // projector (Settings → Picture fit) so a tile never hides what the
 // screen will show.
 function MediaThumb({ mediaId, mode }: { mediaId: number; mode?: string }) {
-  const fit = resolveFit(mode, useMediaFit()) === "contain" ? "object-contain" : "object-cover"
+  const resolved = resolveFit(mode, useMediaFit())
+  const FIT = { fill: "object-fill", contain: "object-contain", cover: "object-cover" } as const
+  const fit = FIT[resolved]
   const { data: list } = useQuery({
     queryKey: ["media", "list"],
     queryFn: () => Media.ListMedia() as unknown as Promise<Medium[]>,
@@ -1405,7 +1407,7 @@ function MediaThumb({ mediaId, mode }: { mediaId: number; mode?: string }) {
     )
   }
   if (medium.type === "video") {
-    return <VideoThumb src={videoSrc} fit={fit} />
+    return <VideoThumb src={videoSrc} fit={FIT[videoFit(resolved)]} />
   }
   return (
     <div className="grid h-full w-full place-items-center bg-muted/30 text-muted-foreground/40">

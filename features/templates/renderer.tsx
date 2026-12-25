@@ -29,7 +29,7 @@ import { clockFrom, useSyncedPlayback, type PlayClock } from "@/lib/media-sync"
 import { IS_OPERATOR_WINDOW } from "@/features/live/live-context"
 import { useMediaItem } from "@/lib/media-item"
 import { useTransitionMs, withSpeed } from "@/lib/transition-speed"
-import { resolveFit, useMediaFit, type MediaFit } from "@/lib/media-fit"
+import { resolveFit, useMediaFit, videoFit, type MediaFit } from "@/lib/media-fit"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public API
@@ -656,7 +656,7 @@ function MediaSurface({ media, fallbackFit }: { media: MediaRef; fallbackFit?: M
         muted={wantMuted}
         restartToken={media.restartToken ?? 0}
         clock={clockFrom(media)}
-        objectFit={objectFit}
+        objectFit={videoFit(objectFit)}
       />
     )
   }

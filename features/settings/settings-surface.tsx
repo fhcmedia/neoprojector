@@ -339,7 +339,7 @@ function OutputPanel() {
       </Row>
       <Row
         label="Picture fit"
-        description="How photos and videos fill the screen. “Show the whole picture” never cuts anything off (black bars appear when a picture's shape doesn't match the screen, like portrait photos or 4:3 projectors). “Fill the screen” has no bars but crops the edges."
+        description="How photos fill the screen. “Stretch” shows the whole photo edge to edge with no black bars (a photo whose shape differs from the screen is stretched to fit). “Keep the picture's shape” never stretches, so black bars appear. “Fill the screen” has no bars but crops the edges. Videos are never stretched."
       >
         <MediaFitSelect />
       </Row>

@@ -36,7 +36,7 @@ import { useVideoAssetUrl } from "@/lib/media-url"
 import { FORWARDED_KEYS, OUTPUT_KEY_EVENT } from "@/hooks/use-keybinds"
 import { useMediaItem } from "@/lib/media-item"
 import { useTransitionMs } from "@/lib/transition-speed"
-import { resolveFit, useMediaFit } from "@/lib/media-fit"
+import { resolveFit, useMediaFit, videoFit } from "@/lib/media-fit"
 import { shrinkScale, useShrink } from "@/lib/screen-edges"
 import { clockFrom, useSyncedPlayback } from "@/lib/media-sync"
 
@@ -634,7 +634,7 @@ function MediaLayer({
             inset: 0,
             width: "100%",
             height: "100%",
-            objectFit,
+            objectFit: videoFit(objectFit),
           }}
         />
       ) : item?.type === "image" ? (

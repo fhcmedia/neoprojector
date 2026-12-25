@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react"
 
 // How pictures and videos fill the screen (Settings → Output).
-// "contain" (the default) shows the whole picture, with black bars where
-// its shape differs from the screen's (portrait photos, 4:3 projectors);
-// "cover" fills the screen and crops whatever spills over the edges.
+// "fill" (the default) stretches a picture to the screen's shape, so the
+// whole picture shows and no black bars are left; "contain" shows the whole
+// picture in its own shape, with black bars where it differs from the
+// screen's (portrait photos, 4:3 projectors); "cover" fills the screen and
+// crops whatever spills over the edges. Videos are never stretched: with
+// "fill" they are shown whole (videoFit below).
 //
 // Only media without a framing of its own follows this: deck pages are
 // always shown whole, and template backgrounds always fill.
@@ -12,12 +15,13 @@ import { useSyncExternalStore } from "react"
 // so the operator window and every output window share it; the "storage"
 // event carries a change to open projector windows at once.
 
-export type MediaFit = "contain" | "cover"
+export type MediaFit = "fill" | "contain" | "cover"
 
 const KEY = "neoprojector.mediaFit"
 
 export const MEDIA_FIT_OPTIONS: readonly { value: MediaFit; label: string }[] = [
-  { value: "contain", label: "Show the whole picture (default)" },
+  { value: "fill", label: "Stretch to fill the screen (default)" },
+  { value: "contain", label: "Keep the picture's shape (black bars)" },
   { value: "cover", label: "Fill the screen (crops edges)" },
 ]
 
@@ -25,15 +29,16 @@ const listeners = new Set<() => void>()
 
 export function readMediaFit(): MediaFit {
   try {
-    return window.localStorage.getItem(KEY) === "cover" ? "cover" : "contain"
+    const v = window.localStorage.getItem(KEY)
+    return v === "cover" || v === "contain" ? v : "fill"
   } catch {
-    return "contain"
+    return "fill"
   }
 }
 
 export function setMediaFit(fit: MediaFit) {
   try {
-    if (fit === "contain") window.localStorage.removeItem(KEY)
+    if (fit === "fill") window.localStorage.removeItem(KEY)
     else window.localStorage.setItem(KEY, fit)
   } catch {
     // Storage unavailable: setting won't stick.
@@ -54,11 +59,16 @@ function subscribe(l: () => void) {
 }
 
 export function useMediaFit(): MediaFit {
-  return useSyncExternalStore(subscribe, readMediaFit, () => "contain")
+  return useSyncExternalStore(subscribe, readMediaFit, () => "fill")
 }
 
 // resolveFit: a media ref's own framing wins ("contain"/"cover");
 // anything else ("", legacy "loop", unset) falls back to `fallback`.
 export function resolveFit(mode: string | undefined, fallback: MediaFit): MediaFit {
   return mode === "contain" || mode === "cover" ? mode : fallback
+}
+
+// videoFit: a video keeps its shape. Stretching is for pictures only.
+export function videoFit(fit: MediaFit): "contain" | "cover" {
+  return fit === "fill" ? "contain" : fit
 }

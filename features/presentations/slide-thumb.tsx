@@ -1,5 +1,6 @@
 import { ImageIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { videoFit, type MediaFit } from "@/lib/media-fit"
 import { useMediaItem } from "@/lib/media-item"
 import { useVideoAssetUrl } from "@/lib/media-url"
 
@@ -14,13 +15,16 @@ export function SlideMedia({
   className,
 }: {
   mediaId: number
-  fit?: "cover" | "contain"
+  fit?: MediaFit
   thumb?: boolean
   className?: string
 }) {
   const { item } = useMediaItem(mediaId)
   const videoSrc = useVideoAssetUrl(item?.type === "video" ? mediaId : undefined)
-  const objectFit = fit === "contain" ? "object-contain" : "object-cover"
+  // Literal class names so Tailwind keeps all three.
+  const CLS = { fill: "object-fill", contain: "object-contain", cover: "object-cover" } as const
+  const objectFit = CLS[fit]
+  const videoCls = CLS[videoFit(fit)]
   if (!item) {
     return (
       <div className={cn("grid h-full w-full place-items-center bg-muted/30 text-muted-foreground/40", className)}>
@@ -46,7 +50,7 @@ export function SlideMedia({
         muted
         playsInline
         preload="metadata"
-        className={cn("absolute inset-0 h-full w-full", objectFit, className)}
+        className={cn("absolute inset-0 h-full w-full", videoCls, className)}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget
           const t = Math.min(0.5, Math.max(0, (el.duration || 0) - 0.1))
@@ -60,7 +64,7 @@ export function SlideMedia({
         playsInline
         autoPlay
         loop
-        className={cn("absolute inset-0 h-full w-full", objectFit, className)}
+        className={cn("absolute inset-0 h-full w-full", videoCls, className)}
       />
     )
   }
