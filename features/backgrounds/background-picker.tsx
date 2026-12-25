@@ -44,7 +44,7 @@ export function BackgroundPicker({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent align={align} sideOffset={6} className="w-[260px] rounded-none p-1">
+      <PopoverContent align={align} sideOffset={6} className="max-h-[min(60vh,var(--radix-popover-content-available-height))] w-[260px] overflow-y-auto rounded-none p-1">
         <button
           type="button"
           onClick={() => pick(0)}

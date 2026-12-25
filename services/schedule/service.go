@@ -33,7 +33,7 @@ func (s *Service) CreateService(ctx context.Context, name string) (database.Serv
 	for i := 2; i < 100; i++ {
 		out, err := s.q.CreateService(ctx, name)
 		if err == nil {
-			return out, nil
+			return s.inheritBackground(ctx, out), nil
 		}
 		if !strings.Contains(err.Error(), "UNIQUE") {
 			return database.Service{}, err
@@ -41,6 +41,30 @@ func (s *Service) CreateService(ctx context.Context, name string) (database.Serv
 		name = fmt.Sprintf("%s (%d)", base, i)
 	}
 	return database.Service{}, fmt.Errorf("create service: name %q exhausted suffixes", base)
+}
+
+// inheritBackground gives a new service the default background of the
+// service made before it, so a default picked once stays the default from
+// week to week ("None" carries over too). A background deleted since is
+// skipped; negative ids are the built-in ones, which need no row.
+func (s *Service) inheritBackground(ctx context.Context, svc database.Service) database.Service {
+	var bg sql.NullInt64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT background_id FROM service WHERE id <> ? ORDER BY id DESC LIMIT 1`, svc.ID).Scan(&bg)
+	if err != nil || !bg.Valid || bg.Int64 == 0 {
+		return svc
+	}
+	if bg.Int64 > 0 {
+		if _, err := s.q.BackgroundByID(ctx, bg.Int64); err != nil {
+			return svc
+		}
+	}
+	out, err := s.SetServiceBackground(ctx, svc.ID, bg.Int64)
+	if err != nil {
+		// the service itself was made: it only starts without a background
+		return svc
+	}
+	return out
 }
 
 func (s *Service) ListServices(ctx context.Context) ([]database.Service, error) {

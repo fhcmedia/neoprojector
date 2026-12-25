@@ -1,8 +1,10 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { ArrowLeftIcon, ImageIcon, Loader2Icon, RotateCcwIcon } from "lucide-react"
 import { Service as Media } from "@/bindings/neoprojector/services/media"
 import { openFilesSafe } from "@/lib/open-files"
+import { pictureSize, upscalePicture, useUpscaleProgress } from "@/lib/upscale"
+import { isSmallPicture } from "@/lib/upscale-size"
 import { IMAGE_ENGINE, IMAGE_PATTERN, isImagePath, type ImageConfig } from "@/features/backgrounds/image"
 import { Input } from "@/components/input"
 import {
@@ -167,6 +169,43 @@ function ImageOptions({
 }) {
   const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
+  const mediaId = image?.mediaId
+  // the picture shown now (undefined once closed): a finished upscale only
+  // swaps in if its picture is still the one here
+  const shown = useRef(mediaId)
+  useEffect(() => {
+    shown.current = mediaId
+    return () => {
+      shown.current = undefined
+    }
+  }, [mediaId])
+  const [size, setSize] = useState<[number, number]>([0, 0])
+  useEffect(() => {
+    let on = true
+    setSize([0, 0])
+    if (mediaId) void pictureSize(mediaId).then((s) => on && setSize(s))
+    return () => {
+      on = false
+    }
+  }, [mediaId])
+  const [upscaling, setUpscaling] = useState(false)
+  const [upscaleError, setUpscaleError] = useState("")
+  const upscaleDetail = useUpscaleProgress(mediaId)
+
+  async function upscale() {
+    if (!mediaId) return
+    setUpscaling(true)
+    setUpscaleError("")
+    try {
+      const m = await upscalePicture(mediaId)
+      if (shown.current === mediaId) setImage({ mediaId: m.id })
+      qc.invalidateQueries({ queryKey: ["media", "list"] })
+    } catch (e) {
+      setUpscaleError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setUpscaling(false)
+    }
+  }
 
   async function replace() {
     const picked = await openFilesSafe({
@@ -202,12 +241,30 @@ function ImageOptions({
         <button
           type="button"
           onClick={replace}
-          disabled={busy}
+          disabled={busy || upscaling}
           className="flex h-7 items-center justify-center gap-1.5 rounded border border-border/50 px-2.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
         >
           {busy ? <Loader2Icon className="size-3 animate-spin" /> : <ImageIcon className="size-3" />}
           Replace picture…
         </button>
+        {size[0] > 0 && (
+          <div className="text-[11px] text-muted-foreground">
+            {size[0]}×{size[1]}
+            {isSmallPicture(...size) && " · small: looks blurry on a big screen"}
+          </div>
+        )}
+        {(isSmallPicture(...size) || upscaling) && (
+          <button
+            type="button"
+            onClick={() => void upscale()}
+            disabled={busy || upscaling}
+            className="flex h-7 items-center justify-center gap-1.5 rounded border border-border/50 px-2.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+          >
+            {upscaling && <Loader2Icon className="size-3 animate-spin" />}
+            {upscaling ? upscaleDetail || "Starting…" : "Upscale with AI"}
+          </button>
+        )}
+        {upscaleError && <div className="text-[11px] text-destructive">{upscaleError}</div>}
       </Section>
 
       <Section title="Fit">

@@ -87,6 +87,17 @@ export function SaveDropped(name: string, data: string): $CancellablePromise<str
 }
 
 /**
+ * UpscaleImage makes a 4× sharper copy of a picture and adds it to the
+ * media library as "<title> (upscaled)", returning the new row (the
+ * original stays). The first time it downloads the upscaler (~45 MB).
+ */
+export function UpscaleImage(id: number): $CancellablePromise<database$0.Medium> {
+    return $Call.ByID(3334777074, id).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * ImportFiles copies each given absolute file path into the app's media
  * storage directory under a uuid-prefixed filename, then inserts a media row
  * for it. Files of unknown type are skipped. Returns the created rows in

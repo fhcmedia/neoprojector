@@ -6,19 +6,25 @@ import { Events } from "@wailsio/runtime"
 import { useQueryClient } from "@tanstack/react-query"
 import { Service as Media } from "@/bindings/neoprojector/services/media"
 import { openFilesSafe } from "@/lib/open-files"
+import { pictureSize, upscalePicture, useUpscaleProgress } from "@/lib/upscale"
+import { isSmallPicture } from "@/lib/upscale-size"
+import { Button } from "@/components/button"
 import {
   DEFAULT_IMAGE_CONFIG,
   IMAGE_ENGINE,
   IMAGE_PATTERN,
   isImagePath,
   nameFromTitle,
+  parseImageConfig,
 } from "@/features/backgrounds/image"
 import { cn } from "@/lib/utils"
 import { useDebounce } from "@/hooks/use-debounce"
 import {
+  backgroundKeys,
   useBackgrounds,
   useCreateBackground,
   useDeleteBackground,
+  useUpdateBackground,
 } from "@/features/backgrounds/api"
 import { BackgroundView } from "@/features/backgrounds/background-view"
 import {
@@ -43,6 +49,8 @@ type Props = {
 // each is imported into Media, then gets its own image background.
 const DROP_TARGET = "library-backgrounds"
 
+type SmallPicture = { backgroundId: number; mediaId: number; w: number; h: number }
+
 export function BackgroundsTab({ search, onOpen }: Props) {
   const { data: backgrounds, rows, isLoading } = useBackgrounds()
   const createMut = useCreateBackground()
@@ -51,6 +59,36 @@ export function BackgroundsTab({ search, onOpen }: Props) {
   const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [note, setNote] = useState("")
+  const updateMut = useUpdateBackground()
+  // pictures just added that are small for a projector: ask before upscaling
+  const [small, setSmall] = useState<SmallPicture[]>([])
+  const [upscaling, setUpscaling] = useState(false)
+  const upscaleDetail = useUpscaleProgress(undefined)
+
+  async function upscaleSmall() {
+    setUpscaling(true)
+    setNote("")
+    let done = 0
+    try {
+      for (const p of small) {
+        const m = await upscalePicture(p.mediaId)
+        // the background as it is now: it may have been renamed, dimmed or
+        // given another picture while this ran
+        const now = qc.getQueryData<BackgroundDoc[]>(backgroundKeys.list)?.find((b) => b.id === p.backgroundId)
+        const cfg = now && parseImageConfig(now.config_json)
+        if (now && cfg?.mediaId === p.mediaId)
+          await updateMut.mutateAsync({ id: now.id, name: now.name, engine: now.engine, configJSON: JSON.stringify({ ...cfg, mediaId: m.id }) })
+        setSmall((s) => s.filter((x) => x.backgroundId !== p.backgroundId))
+        done++
+      }
+      setNote(`Upscaled ${done} picture${done > 1 ? "s" : ""}. The original${done > 1 ? "s are" : " is"} still in Media.`)
+    } catch (e) {
+      setNote(`Couldn't upscale: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setUpscaling(false)
+      qc.invalidateQueries({ queryKey: ["media", "list"] })
+    }
+  }
 
   async function addImages(paths: string[]) {
     const images = paths.filter(isImagePath)
@@ -63,14 +101,18 @@ export function BackgroundsTab({ search, onOpen }: Props) {
       const media = await Media.ImportFiles(images)
       qc.invalidateQueries({ queryKey: ["media", "list"] })
       let added = 0
+      const tooSmall: SmallPicture[] = []
       for (const m of media.filter((x) => x.type === "image")) {
-        await createMut.mutateAsync({
+        const bg = await createMut.mutateAsync({
           name: nameFromTitle(m.title),
           engine: IMAGE_ENGINE,
           configJSON: JSON.stringify({ mediaId: m.id, ...DEFAULT_IMAGE_CONFIG }),
         })
         added++
+        const [w, h] = await pictureSize(m.id)
+        if (isSmallPicture(w, h) && !/\.gif$/i.test(m.original_filename)) tooSmall.push({ backgroundId: bg.id, mediaId: m.id, w, h })
       }
+      if (tooSmall.length) setSmall((s) => [...s, ...tooSmall])
       // stay on the grid: the new pictures show there, ready to drag onto the
       // schedule (click one to darken / blur it)
       if (added) setNote(`Added ${added} picture background${added > 1 ? "s" : ""}. Drag onto a schedule section or item to use it. ${skippedNote}`.trim())
@@ -124,6 +166,27 @@ export function BackgroundsTab({ search, onOpen }: Props) {
         <div className="mb-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
           {adding && <Loader2Icon className="size-3 animate-spin" />}
           {adding ? "Adding pictures…" : note}
+        </div>
+      )}
+      {small.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 border border-border/50 bg-muted/40 px-2.5 py-2 text-[11px]">
+          <span className="min-w-0 flex-1">
+            {upscaling
+              ? upscaleDetail || "Starting…"
+              : `${small.length === 1 ? `This picture is small (${small[0].w}×${small[0].h})` : `${small.length} pictures are small`} and will look blurry on a big screen. Upscale with AI? Best done before a service.`}
+          </span>
+          {upscaling ? (
+            <Loader2Icon className="size-3 animate-spin" />
+          ) : (
+            <>
+              <Button size="sm" onClick={() => void upscaleSmall()}>
+                Upscale
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setSmall([])}>
+                Keep as is
+              </Button>
+            </>
+          )}
         </div>
       )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
