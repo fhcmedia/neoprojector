@@ -542,7 +542,7 @@ function BackgroundLayer({
   if (background.type === "media") {
     // Template-declared media background: no operator playback state
     // travels with this path, so we render a static media surface.
-    // Defaults: image → Settings → Picture fit; video → cover, → playing+looping muted; audio
+    // Defaults: image → Settings → Picture fit; video → cover, playing+looping muted; audio
     // → unsupported as a background (renders nothing).
     return (
       <MediaSurface
