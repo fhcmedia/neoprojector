@@ -23,6 +23,15 @@ export function DeleteMedia(id: number): $CancellablePromise<void> {
     return $Call.ByID(3130460193, id);
 }
 
+/**
+ * DropFiles reports saved drops to the page as "media:files-dropped", the
+ * event a normal drop sends (targetID: the data-file-drop-target the files
+ * landed on).
+ */
+export function DropFiles(targetID: string, paths: string[]): $CancellablePromise<void> {
+    return $Call.ByID(436098908, targetID, paths);
+}
+
 export function ImportFiles(paths: string[]): $CancellablePromise<database$0.Medium[]> {
     return $Call.ByID(4277240612, paths).then(($result: any) => {
         return $$createType1($result);
@@ -67,6 +76,14 @@ export function Reoptimize(id: number, quality: string): $CancellablePromise<voi
  */
 export function RetryOptimize(id: number): $CancellablePromise<void> {
     return $Call.ByID(4043618413, id);
+}
+
+/**
+ * SaveDropped writes a dropped file's bytes (base64) to disk and returns
+ * its path.
+ */
+export function SaveDropped(name: string, data: string): $CancellablePromise<string> {
+    return $Call.ByID(1067752473, name, data);
 }
 
 /**

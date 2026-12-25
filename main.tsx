@@ -13,6 +13,7 @@ import { restoreFromHandoff } from "@/features/live/handoff";
 import { routeTree } from "./routeTree.gen";
 import "./app.css";
 import "@/features/templates/fonts-bundle";
+import { installDroppedFiles } from "@/lib/dropped-files";
 
 // No refetch-on-focus: every byte of data comes from this app's own
 // database, and each save refreshes what it changed. Refetching on
@@ -39,6 +40,10 @@ declare module "@tanstack/react-router" {
     router: ReturnType<typeof makeRouter>;
   }
 }
+
+// Windows: files dropped from a browser / Photos / a zip aren't files on
+// disk, and Wails' drop throws for them; see lib/dropped-files.ts.
+if (IS_OPERATOR_WINDOW) installDroppedFiles();
 
 // After an instant update, restore the operator window's session and
 // URL first: the router reads the URL when it's created.
