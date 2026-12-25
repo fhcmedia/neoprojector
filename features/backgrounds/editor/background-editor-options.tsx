@@ -280,7 +280,7 @@ function ImageOptions({
               key={fit}
               type="button"
               title={hint}
-              onClick={() => setImage({ fit })}
+              onClick={() => setImage({ fit, fitSet: true })}
               className={
                 "h-7 rounded border border-border/50 text-[11px] " +
                 (image.fit === fit ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")

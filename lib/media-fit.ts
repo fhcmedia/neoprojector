@@ -8,8 +8,9 @@ import { useSyncExternalStore } from "react"
 // crops whatever spills over the edges. Videos are never stretched: with
 // "fill" they are shown whole (videoFit below).
 //
-// Only media without a framing of its own follows this: deck pages are
-// always shown whole, and template backgrounds always fill.
+// Every picture follows this, whatever framing its slide or template
+// carries (deck pages and template backgrounds included), so one setting
+// decides how all pictures look. Videos keep their own framing.
 //
 // Stored in localStorage like the transition speed (lib/transition-speed.ts)
 // so the operator window and every output window share it; the "storage"
@@ -17,7 +18,9 @@ import { useSyncExternalStore } from "react"
 
 export type MediaFit = "fill" | "contain" | "cover"
 
-const KEY = "neoprojector.mediaFit"
+// A new key from v0.1.93: every install starts again on "fill", so a
+// screen left on the old cropping choice stops cutting pictures off.
+const KEY = "neoprojector.pictureFit"
 
 export const MEDIA_FIT_OPTIONS: readonly { value: MediaFit; label: string }[] = [
   { value: "fill", label: "Stretch to fill the screen (default)" },

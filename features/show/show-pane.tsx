@@ -1379,9 +1379,10 @@ function SlideTile({
 // projector (Settings → Picture fit) so a tile never hides what the
 // screen will show.
 function MediaThumb({ mediaId, mode }: { mediaId: number; mode?: string }) {
-  const resolved = resolveFit(mode, useMediaFit())
+  const setting = useMediaFit()
+  const resolved = resolveFit(mode, setting)
   const FIT = { fill: "object-fill", contain: "object-contain", cover: "object-cover" } as const
-  const fit = FIT[resolved]
+  const fit = FIT[setting]
   const { data: list } = useQuery({
     queryKey: ["media", "list"],
     queryFn: () => Media.ListMedia() as unknown as Promise<Medium[]>,

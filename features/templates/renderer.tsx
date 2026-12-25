@@ -542,7 +542,7 @@ function BackgroundLayer({
   if (background.type === "media") {
     // Template-declared media background: no operator playback state
     // travels with this path, so we render a static media surface.
-    // Defaults: image → cover (backgrounds always fill); video → playing+looping muted; audio
+    // Defaults: image → Settings → Picture fit; video → cover, → playing+looping muted; audio
     // → unsupported as a background (renders nothing).
     return (
       <MediaSurface
@@ -641,7 +641,8 @@ function MediaSurface({ media, fallbackFit }: { media: MediaRef; fallbackFit?: M
           inset: 0,
           width: "100%",
           height: "100%",
-          objectFit,
+          // every picture follows the setting, never its own framing
+          objectFit: settingFit,
         }}
       />
     )

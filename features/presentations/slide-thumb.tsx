@@ -1,6 +1,6 @@
 import { ImageIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { videoFit, type MediaFit } from "@/lib/media-fit"
+import { useMediaFit, videoFit, type MediaFit } from "@/lib/media-fit"
 import { useMediaItem } from "@/lib/media-item"
 import { useVideoAssetUrl } from "@/lib/media-url"
 
@@ -10,7 +10,7 @@ import { useVideoAssetUrl } from "@/lib/media-url"
 // use (resolveFit in lib/media-fit.ts) so the preview matches the screen.
 export function SlideMedia({
   mediaId,
-  fit = "cover",
+  fit,
   thumb = false,
   className,
 }: {
@@ -23,8 +23,11 @@ export function SlideMedia({
   const videoSrc = useVideoAssetUrl(item?.type === "video" ? mediaId : undefined)
   // Literal class names so Tailwind keeps all three.
   const CLS = { fill: "object-fill", contain: "object-contain", cover: "object-cover" } as const
-  const objectFit = CLS[fit]
-  const videoCls = CLS[videoFit(fit)]
+  // A preview (fit passed) frames a picture like the screen does: by the
+  // Picture fit setting. A plain thumbnail (no fit) just fills its tile.
+  const setting = useMediaFit()
+  const objectFit = fit ? CLS[setting] : CLS.cover
+  const videoCls = CLS[videoFit(fit ?? "cover")]
   if (!item) {
     return (
       <div className={cn("grid h-full w-full place-items-center bg-muted/30 text-muted-foreground/40", className)}>

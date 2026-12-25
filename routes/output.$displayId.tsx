@@ -658,7 +658,8 @@ function MediaLayer({
             inset: 0,
             width: "100%",
             height: "100%",
-            objectFit,
+            // every picture follows the setting, never its own framing
+            objectFit: settingFit,
           }}
         />
       ) : (

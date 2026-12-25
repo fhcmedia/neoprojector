@@ -9,16 +9,19 @@ export type ImageFit = "contain" | "cover" | "fill"
 
 export type ImageConfig = {
   mediaId: number
-  /** contain: whole picture, black bars (default, nothing cut off); cover: fill the
-   *  screen, cropping the edges; fill: stretch to the screen exactly */
+  /** fill: stretch to the screen exactly (default: whole picture, no bars); contain:
+   *  whole picture, black bars; cover: fill the screen, cropping the edges */
   fit: ImageFit
+  /** true once someone picks a Fit in the editor. A saved "contain"/"cover" without
+   *  it is the old default, not a choice, and is shown stretched like the rest. */
+  fitSet?: boolean
   /** 0-0.9: darken the picture so text on top reads */
   dim: number
   /** 0-40 px: soften the picture behind text */
   blur: number
 }
 
-export const DEFAULT_IMAGE_CONFIG: Omit<ImageConfig, "mediaId"> = { fit: "contain", dim: 0, blur: 0 }
+export const DEFAULT_IMAGE_CONFIG: Omit<ImageConfig, "mediaId"> = { fit: "fill", dim: 0, blur: 0 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
@@ -29,7 +32,8 @@ export function parseImageConfig(json: string): ImageConfig | null {
     if (typeof p.mediaId !== "number" || !Number.isFinite(p.mediaId)) return null
     return {
       mediaId: p.mediaId,
-      fit: p.fit === "cover" || p.fit === "fill" ? p.fit : "contain",
+      fit: p.fitSet === true && (p.fit === "cover" || p.fit === "contain") ? p.fit : "fill",
+      ...(p.fitSet === true ? { fitSet: true } : {}),
       dim: typeof p.dim === "number" ? clamp(p.dim, 0, 0.9) : 0,
       blur: typeof p.blur === "number" ? clamp(p.blur, 0, 40) : 0,
     }
