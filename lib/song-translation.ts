@@ -267,6 +267,27 @@ async function callWithFallback(
 
 class RetryableError extends TranslationError {}
 
+const ENTITIES: Record<string, string> = {
+  quot: '"', apos: "'", amp: "&", lt: "<", gt: ">", nbsp: " ",
+  laquo: "«", raquo: "»", ldquo: "“", rdquo: "”", lsquo: "‘", rsquo: "’",
+  mdash: "—", ndash: "–", hellip: "…",
+}
+
+// decodeEntities turns HTML entities back into characters. The model now
+// and then writes a quotation mark in a lyric line as "&quot;", which would
+// show on the screen as typed. Two passes cover a doubled "&amp;quot;".
+export function decodeEntities(s: string): string {
+  const once = (t: string) =>
+    t.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] === "#") {
+        const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
+        return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m
+      }
+      return ENTITIES[e.toLowerCase()] ?? m
+    })
+  return s.includes("&") ? once(once(s)) : s
+}
+
 async function callGemini(
   model: string,
   lines: string[],
@@ -339,7 +360,7 @@ async function callGemini(
     .join("")
   try {
     const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed)) return parsed.map((s) => String(s ?? "").trim())
+    if (Array.isArray(parsed)) return parsed.map((s) => decodeEntities(String(s ?? "")).trim())
   } catch {
     // fall through
   }

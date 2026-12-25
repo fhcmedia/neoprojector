@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
+  decodeEntities,
   detectLanguage,
   joinTranslation,
   splitTranslation,
@@ -98,5 +99,14 @@ describe("translateLyrics", () => {
     await expect(
       translateLyrics("Слава", "en", { apiKey: "", model: "", topLanguage: "as-written" })
     ).rejects.toThrow(/API key/)
+  })
+})
+
+describe("decodeEntities", () => {
+  it("turns HTML entities from the translator back into characters", () => {
+    expect(decodeEntities("He said &quot;Come&quot;")).toBe('He said "Come"')
+    expect(decodeEntities("Lord&#39;s &amp; King&#x27;s")).toBe("Lord's & King's")
+    expect(decodeEntities("&amp;quot;Holy&amp;quot;")).toBe('"Holy"')
+    expect(decodeEntities("Grace & peace; &unknown;")).toBe("Grace & peace; &unknown;")
   })
 })
